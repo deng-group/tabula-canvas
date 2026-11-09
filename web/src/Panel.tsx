@@ -16,7 +16,7 @@ import { Check, ChevronRight, KanbanSquare, MessageSquare, PanelRight } from "lu
 import { CommentInput } from "./CommentInput";
 import { useEffect, useRef, useState } from "react";
 import { useValue, type Editor } from "tldraw";
-import { addComment, BASE, board, comments, moveComment, openComment, rankOf, replyComment, resolveComment, type BoardComment, type CommentStatus } from "./model";
+import { addComment, BASE, board, comments, moveComment, openComment, rankOf, READ_ONLY, replyComment, resolveComment, type BoardComment, type CommentStatus } from "./model";
 
 const OPEN_KEY = "tabula.panel";
 const WIDTH_KEY = "tabula.panel.width";
@@ -89,12 +89,12 @@ function Thread({ editor, comment }: { editor: Editor; comment: BoardComment }) 
             ))
           : rest.length ? <div className="thread-more">{rest.length === 1 ? "1 reply" : `${rest.length} replies`}</div> : null}
       </div>
-      {comment.status !== "resolved" ? (
+      {comment.status !== "resolved" && !READ_ONLY ? (
         <button className="icon-button small thread-resolve" aria-label="Resolve" data-tip="Resolve" onClick={() => void resolveComment(comment.id)}>
           <Check size={14} strokeWidth={1.75} />
         </button>
       ) : null}
-      {open && comment.status !== "resolved" ? (
+      {open && comment.status !== "resolved" && !READ_ONLY ? (
         <CommentInput placeholder="Reply" label="Reply" onSend={(text) => replyComment(comment.id, text)} />
       ) : null}
     </article>
@@ -109,8 +109,8 @@ function CommentsTab({ editor }: { editor: Editor }) {
   here.sort((a, b) => ORDER[a.status] - ORDER[b.status] || rankOf(a) - rankOf(b));
   return (
     <div className="thread-list">
-      <CommentInput placeholder="Comment on this page" label="Comment on this page" onSend={(text) => addComment(page, null, text, `${Date.now()}-${Math.random().toString(36).slice(2)}`)} />
-      {here.length ? null : <div className="empty-note">No open comments on this page. Write one above, or with the comment tool (C) drag a box over the cards or click a card.</div>}
+      {READ_ONLY ? null : <CommentInput placeholder="Comment on this page" label="Comment on this page" onSend={(text) => addComment(page, null, text, `${Date.now()}-${Math.random().toString(36).slice(2)}`)} />}
+      {here.length ? null : READ_ONLY ? <div className="empty-note">No open comments on this page.</div> : <div className="empty-note">No open comments on this page. Write one above, or with the comment tool (C) drag a box over the cards or click a card.</div>}
       {here.map((comment) => (
         <Thread key={comment.id} editor={editor} comment={comment} />
       ))}
@@ -187,7 +187,8 @@ function BoardTab({ editor, onOpen }: { editor: Editor; onOpen: () => void }) {
   const all = useValue(comments);
   const loaded = useValue(board);
   const [lifted, setLifted] = useState<BoardComment | null>(null);
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
+  const pointer = useSensor(PointerSensor, { activationConstraint: { distance: 5 } });
+  const sensors = useSensors(...(READ_ONLY ? [] : [pointer]));
   const pageTitles: Record<string, string> = {};
   for (const page of loaded?.pages ?? []) pageTitles[page.id] = page.title;
   const open = (comment: BoardComment) => {

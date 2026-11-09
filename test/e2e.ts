@@ -3,6 +3,7 @@
  * Chromium. Run with `bun test/e2e.ts`; it prints one line per check and exits 1 on any failure.
  */
 import { spawn, spawnSync } from "node:child_process";
+import { get } from "node:http";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -281,6 +282,35 @@ try {
   await page.reload();
   await page.locator("[data-card=table] .card-table td").first().waitFor({ timeout: 20_000 });
   check("after a reload the value and outputs are the server's", (await page.locator("[data-card=table] .card-table td").first().textContent()) === "7");
+
+  const { secret } = (await (await fetch(`${origin}/api/read-only`)).json()) as { secret: string };
+  const viewer = await browser.newPage({ viewport: { width: 1400, height: 800 } });
+  viewer.on("pageerror", (error) => errors.push(String(error)));
+  await viewer.goto(`${origin}/${secret}/${token}/`);
+  await viewer.locator("[data-card=table] .card-table td").first().waitFor({ timeout: 20_000 });
+  check("the read-only address shows the board", (await viewer.locator("[data-card=table] .card-table td").first().textContent()) === "7");
+  check("the read-only page offers only Select and Hand", (await viewer.locator(".toolbar .icon-button[aria-pressed]").count()) === 2 && (await viewer.locator(".read-only-mark").count()) === 1);
+  check("its slider is disabled", await viewer.locator(".control-card input[type=range]").first().isDisabled());
+  check("it has no comment input", (await viewer.getByLabel("Comment on this page").count()) === 0);
+  const before = ((await (await fetch(`${base}/api/board`)).json()) as { pages: { cards: { id: string; x: number }[] }[] }).pages[0]!.cards.find((c) => c.id === "dot")!.x;
+  const dot = (await viewer.locator("[data-card=dot] .card-title").boundingBox())!;
+  await viewer.mouse.move(dot.x + 40, dot.y + 10);
+  await viewer.mouse.down();
+  await viewer.mouse.move(dot.x + 240, dot.y + 110, { steps: 8 });
+  await viewer.mouse.up();
+  await viewer.waitForTimeout(600);
+  const after = ((await (await fetch(`${base}/api/board`)).json()) as { pages: { cards: { id: string; x: number }[] }[] }).pages[0]!.cards.find((c) => c.id === "dot")!.x;
+  check("dragging a card on the read-only page moves nothing", before === after, `${before} -> ${after}`);
+  const write = await fetch(`${origin}/${secret}/${token}/api/pages/main/variables/n`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ value: 3 }) });
+  check("a write through the read-only address is refused", write.status === 403);
+  const direct = (await (await fetch(`${origin}/api/read-only/direct`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ host: "127.0.0.2" }) })).json()) as { host: string; port: number };
+  const at = `http://127.0.0.2:${direct.port}`;
+  const statusOf = (url: string) => new Promise<number>((done, fail) => get(url, (res) => (res.resume(), done(res.statusCode ?? 0))).on("error", fail));
+  const [home, open, hidden] = await Promise.all([statusOf(`${at}/`), statusOf(`${at}/${token}/api/board`), statusOf(`${at}/${secret}/${token}/api/board`)]);
+  check("the direct listener answers only the secret address", home === 404 && open === 404 && hidden === 200, `${home} ${open} ${hidden}`);
+  const linked = spawnSync(TABULA, ["link", "--board", board], { encoding: "utf8", env: { ...process.env, SSH_CONNECTION: "10.0.0.9 5000 127.0.0.2 22" } });
+  check("tabula link prints the read-only address on the ssh address", linked.stdout.includes(`http://127.0.0.2:${direct.port}/${secret}/${token}/`), linked.stdout.trim() || linked.stderr.trim());
+  await viewer.close();
   check("no page errors", errors.length === 0, errors.join(" | "));
 } catch (error) {
   check("the browser run finished", false, (error as Error).message.split("\n")[0]);

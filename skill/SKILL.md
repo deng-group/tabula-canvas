@@ -117,3 +117,12 @@ refused).
 The user selects and drags (V), pans (H, two-finger scroll), zooms (pinch, Cmd/Ctrl +/-, Shift 1 to fit), writes text
 blocks (T, double-click to edit), comments (C) and deletes (Delete). The left panel lists the pages and the current
 page's variables; the right panel holds the page's comments and the Board (Queue, Answered, Held, Done).
+
+## The read-only address
+
+`tabula link` prints a board's read-only address, after cavitas's: `/<secret>/<token>/`, one secret per server start.
+It shows the board and changes nothing: the server answers only GET there, and the page offers only Select, Hand and
+zoom (no text, comments, delete, page edits; controls show their values and do not move). Inside an ssh session it is
+also served on the address the ssh came in on, so it can be clicked as it stands; the address is the secret. The
+`ssh -L` line it prints is the fallback. `tabula open --read-only` opens it on the user's device through VS Code. It
+stops working when the server restarts; run `tabula link` again for the new one.

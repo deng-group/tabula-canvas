@@ -4,15 +4,21 @@
  * `boards/` holding `board.json`, either directly or inside a project folder (`boards/<project>/<board>/`), and a
  * project folder holds `project.json` with the name as typed. Moving a board between projects renames its folder and
  * nothing else, so its token, comments and cache move with it. A board folder outside any workspace is served alone.
+ *
+ * Read-only address, after cavitas's: every board is also served at `/<secret>/<token>/`, one secret per server
+ * start, where only GET is answered, so the address shows the board and changes nothing. `tabula link` also serves
+ * that address on the interface the user's ssh came in on; that listener answers the secret paths and the web app's
+ * own static files, nothing else, so knowing the host and the port is not knowing the address.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { randomBytes } from "node:crypto";
 import { connect, createServer as createTcpServer } from "node:net";
 import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Refused, TOKEN } from "../core/board.js";
 import { BoardApp } from "./boardapp.js";
-import { Events, notFound, Routes, sendFile, text } from "./http.js";
+import { Events, forbidden, notFound, Routes, sendFile, text } from "./http.js";
 import { BoardStore, writeAtomic } from "./store.js";
 
 const WEB_DIST = fileURLToPath(new URL("../../web/dist", import.meta.url));
@@ -66,7 +72,9 @@ export class WorkspaceServer {
   private events = new Events();
   private routes = new Routes();
   private http: Server | null = null;
+  private direct: { server: Server; host: string; port: number } | null = null;
   private loads = new Map<number, number>();
+  readonly secret = randomBytes(16).toString("base64url");
   port = 0;
 
   constructor(readonly root: string) {
@@ -261,6 +269,8 @@ export class WorkspaceServer {
       this.events.emit({ type: "workspace" });
       return this.rows();
     });
+    this.routes.on("GET", "/api/read-only", () => ({ secret: this.secret, direct: this.direct ? { host: this.direct.host, port: this.direct.port } : null }));
+    this.routes.on("POST", "/api/read-only/direct", async (_p, body) => this.serveDirect(text(body.host, "host", "tabula link, from an ssh session")));
     this.routes.on("POST", "/api/loaded", (_p, body) => {
       const port = Number(body.port);
       this.loads.set(port, (this.loads.get(port) ?? 0) + 1);
@@ -295,9 +305,42 @@ export class WorkspaceServer {
     });
   }
 
-  private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  /** The read-only address on `host` as well, at the loopback port's number when it is free there. */
+  private async serveDirect(host: string): Promise<{ host: string; port: number }> {
+    if (this.direct && this.direct.host === host) return { host, port: this.direct.port };
+    if (this.direct) throw new Refused(`the read-only address is already served on ${this.direct.host}`, "tabula stop, then tabula serve, to serve it on another");
+    const server = createServer((req, res) => void this.handle(req, res, true));
+    const listen = (port: number) =>
+      new Promise<number>((done, fail) => {
+        server.once("error", fail);
+        server.listen(port, host, () => {
+          server.off("error", fail);
+          const address = server.address();
+          done(typeof address === "object" && address ? address.port : port);
+        });
+      });
+    const port = await listen(this.port).catch(() => listen(0));
+    this.direct = { server, host, port };
+    return { host, port };
+  }
+
+  /** A request on the read-only address, `path` being what follows the secret: GET on a board, and nothing else. */
+  private async readOnly(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
+    const head = path.split("/")[1] ?? "";
+    const mounted = TOKEN.test(head) ? this.boards.get(head) : undefined;
+    if (!mounted) return notFound(res, path, req.method);
+    if (req.method !== "GET" && req.method !== "HEAD") return forbidden(res, "this address is read-only: it shows the board and changes nothing", `change the board from its own address: tabula open ${mounted.dir}`);
+    const rest = path.slice(head.length + 1) || "/";
+    if (await mounted.app.handle(req, res, rest)) return;
+    if (rest.startsWith("/api/")) return notFound(res, path, req.method);
+    return sendFile(res, WEB_DIST, "index.html", true);
+  }
+
+  private async handle(req: IncomingMessage, res: ServerResponse, direct = false): Promise<void> {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     const path = decodeURIComponent(url.pathname);
+    if (path.startsWith(`/${this.secret}/`)) return this.readOnly(req, res, path.slice(this.secret.length + 1));
+    if (direct) return path.startsWith("/assets/") && req.method === "GET" ? sendFile(res, WEB_DIST, path.slice(1)) : notFound(res, path, req.method);
     const head = path.split("/")[1] ?? "";
     if (TOKEN.test(head)) {
       const rest = path.slice(head.length + 1) || "/";
@@ -317,6 +360,7 @@ export class WorkspaceServer {
   async close(): Promise<void> {
     this.events.close();
     for (const mounted of this.boards.values()) await mounted.app.close();
+    this.direct?.server.close();
     this.http?.close();
   }
 

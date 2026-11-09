@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { BaseBoxShapeUtil, HTMLContainer, T, useEditor, useValue, type RecordProps, type TLShape } from "tldraw";
 import { ChartView } from "./Chart";
 import { Control } from "./Controls";
-import { board, cardKey, cardStates, saveCard, values, type Card, type CardOutput } from "./model";
+import { board, cardKey, cardStates, PREFIX, READ_ONLY, saveCard, values, type Card, type CardOutput } from "./model";
 
 export const CARD = "card";
 
@@ -168,7 +168,7 @@ function CardView({ shape }: { shape: CardShape }) {
         {state?.error ? <span className="card-failed">failed</span> : null}
       </div>
       <div ref={body} className="card-body" onPointerDown={stop}>
-        {state?.output && state.base ? <Output output={state.output} base={state.base} bound={card?.bind ?? []} page={page} /> : null}
+        {state?.output && state.base ? <Output output={state.output} base={PREFIX + state.base} bound={card?.bind ?? []} page={page} /> : null}
         {!state?.output && !state?.error ? <div className="card-empty">{state?.running ? "running" : "waiting"}</div> : null}
         {state?.error ? <pre className="card-error">{state.error}</pre> : null}
       </div>
@@ -185,7 +185,7 @@ export class CardShapeUtil extends BaseBoxShapeUtil<CardShape> {
   }
 
   override canEdit(shape: CardShape) {
-    return findCard(shape.props.page, shape.props.card)?.text !== undefined;
+    return !READ_ONLY && findCard(shape.props.page, shape.props.card)?.text !== undefined;
   }
 
   override canBind() {

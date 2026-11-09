@@ -68,11 +68,20 @@ export interface BoardComment {
 
 export const rankOf = (comment: BoardComment) => comment.rank ?? Date.parse(comment.createdAt);
 
-/** The board this page shows: the first part of the address, `/<token>/`; null on the workspace's home page. */
-export const TOKEN = /^[0-9a-f]{8}$/.test(location.pathname.split("/")[1] ?? "") ? location.pathname.split("/")[1]! : null;
+const PARTS = location.pathname.split("/");
+const isToken = (part: string | undefined) => /^[0-9a-f]{8}$/.test(part ?? "");
 
-/** Where this board's API, cache and comment files are: `/<token>`. */
-export const BASE = TOKEN ? `/${TOKEN}` : "";
+/** On the read-only address, `/<secret>/<token>/`, the server answers only GET, so nothing here offers a change. */
+export const READ_ONLY = !isToken(PARTS[1]) && isToken(PARTS[2]);
+
+/** What goes before every server path: the secret on the read-only address, nothing otherwise. */
+export const PREFIX = READ_ONLY ? `/${PARTS[1]}` : "";
+
+/** The board this page shows, `/<token>/`; null on the workspace's home page. */
+export const TOKEN = isToken(PARTS[1]) ? PARTS[1]! : READ_ONLY ? PARTS[2]! : null;
+
+/** Where this board's API, cache and comment files are. */
+export const BASE = TOKEN ? `${PREFIX}/${TOKEN}` : "";
 
 /** Which browser tab sent a change, so its own echo from the server is not applied twice. */
 export const TAB = Math.random().toString(36).slice(2);

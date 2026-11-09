@@ -100,6 +100,7 @@ One file per card, so two agents editing two cards never write the same file. Th
 | Align | dragging or resizing a card snaps its edges and centre to the other cards' within 4 screen px, with blue guides while the drag lasts; hold Cmd/Ctrl to place it freely |
 | Scroll inside a card | a two-finger scroll over a table or page that can scroll scrolls it; elsewhere it pans the canvas |
 | Controls | each variable's slider or select is a card: drag it by its name anywhere; the panel's button puts a missing one back |
+| Read only | `tabula link` prints the board's read-only address, after cavitas's: `/<secret>/<token>/`, one secret per server start, served also on the address your ssh came in on. The server answers only GET there; the page offers Select, Hand and zoom, shows comments without inputs, and its controls do not move. `tabula open --read-only` opens it through VS Code |
 
 ## For agents
 

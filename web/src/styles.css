@@ -125,6 +125,7 @@ button { font: inherit; color: inherit; }
 /* Tools and zoom, bottom centre of the canvas between the rail and the window's right edge. */
 .toolbar { bottom: var(--inset); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 4px; }
 .zoom { display: flex; align-items: center; gap: 2px; }
+.read-only-mark { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px 0 10px; color: var(--ink-muted); font-size: 12px; white-space: nowrap; }
 .zoom-level { height: 32px; min-width: 52px; border-radius: 9999px; font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; }
 
 /* A variable's control, as a card on the canvas: its name is the handle, the slider takes the pointer. */
@@ -134,6 +135,7 @@ button { font: inherit; color: inherit; }
 .variable output { min-width: 3ch; font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; }
 .variable select { flex: 1; font: inherit; height: 30px; border-radius: 9999px; border: 1px solid var(--line); background: var(--raised); padding: 0 10px; pointer-events: all; }
 .variable input[type="range"] { -webkit-appearance: none; appearance: none; flex: 1; min-width: 60px; height: 24px; background: transparent; cursor: pointer; pointer-events: all; }
+.variable :disabled { cursor: default; opacity: 1; color: inherit; }
 .variable input[type="range"]::-webkit-slider-runnable-track { height: 3px; border-radius: 9999px; background: var(--line-strong); }
 .variable input[type="range"]::-moz-range-track { height: 3px; border-radius: 9999px; background: var(--line-strong); }
 .variable input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; margin-top: -7.5px; border-radius: 50%; background: var(--raised); border: 1px solid var(--line-strong); box-shadow: 0 1px 3px rgb(22 22 26 / 0.2); }

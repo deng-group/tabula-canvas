@@ -7,7 +7,7 @@
 import { Check, PanelLeft, Plus, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useValue, type Editor } from "tldraw";
-import { addControl, addPage, board, deletePage, renamePage, values } from "./model";
+import { addControl, addPage, board, deletePage, READ_ONLY, renamePage, values } from "./model";
 
 const OPEN_KEY = "tabula.rail";
 const WIDTH_KEY = "tabula.rail.width";
@@ -69,6 +69,7 @@ function PageRow({ editor, id, title, cards, current }: { editor: Editor; id: st
         aria-current={current ? "page" : undefined}
         onClick={() => editor.setCurrentPage(`page:${id}` as never)}
         onDoubleClick={() => {
+          if (READ_ONLY) return;
           setDraft(title);
           setRenaming(true);
         }}
@@ -76,7 +77,7 @@ function PageRow({ editor, id, title, cards, current }: { editor: Editor; id: st
         <span className="rail-row-title">{title}</span>
         <span className="rail-row-count">{cards}</span>
       </button>
-      {confirming ? (
+      {READ_ONLY ? null : confirming ? (
         <span className="confirm" role="group" aria-label={`Delete the page ${title}?`}>
           <button className="icon-button small" aria-label="Keep the page" onClick={() => setConfirming(false)}>
             <X size={14} strokeWidth={1.75} />
@@ -139,7 +140,7 @@ export function Rail({ editor }: { editor: Editor }) {
           {loaded?.pages.map((p) => (
             <PageRow key={p.id} editor={editor} id={p.id} title={p.title} cards={p.cards.length} current={p.id === currentPage} />
           ))}
-          {adding ? (
+          {READ_ONLY ? null : adding ? (
             <input
               className="rail-input"
               autoFocus
@@ -171,7 +172,7 @@ export function Rail({ editor }: { editor: Editor }) {
                 <div key={name} className="rail-var">
                   <span className="rail-row-title">{name}</span>
                   <span className="rail-var-value">{String(held[page.id]?.[name] ?? variable.value)}</span>
-                  {placed ? null : (
+                  {placed || READ_ONLY ? null : (
                     <button className="icon-button small" aria-label={`Put the ${name} control on the canvas`} data-tip="Put its control on the canvas" onClick={() => void addControl(page.id, name, editor.getViewportPageBounds().center)}>
                       <SlidersHorizontal size={14} strokeWidth={1.75} />
                     </button>

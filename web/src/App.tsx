@@ -9,7 +9,7 @@ import "tldraw/tldraw.css";
 import { CARD, CardShapeUtil, type CardShape } from "./CardShape";
 import { CommentLayer } from "./Comments";
 import { Panel } from "./Panel";
-import { BASE, board, cardKey, cardStates, loadBoard, loadComments, problem, saveCard, setValue, TAB, type Board, type Card } from "./model";
+import { BASE, board, cardKey, cardStates, loadBoard, loadComments, problem, READ_ONLY, saveCard, setValue, TAB, type Board, type Card } from "./model";
 import { Rail } from "./Rail";
 import { fitCards, TextPlacer, Toolbar } from "./Toolbar";
 
@@ -32,8 +32,23 @@ const query = new URLSearchParams(location.search);
 export const SHOT_PAGE = query.get("shot");
 const SHOT_REGION = query.get("region")?.split(",").map(Number) ?? null;
 
+/** The server's own changes go in on the read-only address too, where tldraw otherwise refuses every change. */
+function unlocked(editor: Editor, change: () => void): void {
+  if (!READ_ONLY) return change();
+  editor.updateInstanceState({ isReadonly: false });
+  try {
+    change();
+  } finally {
+    editor.updateInstanceState({ isReadonly: true });
+  }
+}
+
 /** Make tldraw's pages and shapes match the board, without recording any of it as the user's change. */
 function mirror(editor: Editor, loaded: Board): void {
+  unlocked(editor, () => mirrorUnlocked(editor, loaded));
+}
+
+function mirrorUnlocked(editor: Editor, loaded: Board): void {
   editor.run(
     () => {
       for (const page of loaded.pages) {
@@ -66,7 +81,7 @@ function mirror(editor: Editor, loaded: Board): void {
 
 /** A change that came from the server: marked remote, so the sync handlers neither send it back nor block it. */
 function asServer(editor: Editor, change: () => void): void {
-  editor.store.mergeRemoteChanges(() => editor.run(change, { history: "ignore", ignoreShapeLock: true }));
+  unlocked(editor, () => editor.store.mergeRemoteChanges(() => editor.run(change, { history: "ignore", ignoreShapeLock: true })));
 }
 
 function placeCard(editor: Editor, card: Card, id: TLShapeId): void {
@@ -169,6 +184,7 @@ export function App() {
     if (!editor) return;
     (window as unknown as { __TABULA_EDITOR__: Editor }).__TABULA_EDITOR__ = editor;
     let stopped = false;
+    if (READ_ONLY) editor.updateInstanceState({ isReadonly: true });
     alignWhileDragging(editor);
     const stopSync = keepCardsInSync(editor);
     const stopEvents = listen(editor);

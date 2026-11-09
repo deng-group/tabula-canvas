@@ -11,7 +11,7 @@ import { Refused } from "../core/board.js";
 import { initWorkspace, workspaceOf, WorkspaceServer } from "../server/workspace.js";
 import { BoardStore, writeAtomic } from "../server/store.js";
 import { openOnDevice } from "./vscode.js";
-import { homedir } from "node:os";
+import { homedir, hostname } from "node:os";
 
 const MANUAL = fileURLToPath(new URL("../../skill/SKILL.md", import.meta.url));
 
@@ -22,7 +22,10 @@ const HELP = `tabula: a canvas of live cards driven by page variables
   tabula new --title <title> [--into PROJECT]  a new board in the workspace (its server running)
   tabula new <dir> --title <title>             a new board in a folder of your choosing
   tabula serve [dir] [--port N] [--open]       start the server of the workspace (or the lone board) holding dir
-  tabula open [dir]                            open a board, or the workspace's home page, on your device through VS Code
+  tabula open [dir] [--read-only]              open a board, or the workspace's home page, on your device through VS Code;
+                                               --read-only opens the board's read-only address instead
+  tabula link [dir]                            the board's read-only address: it shows the board and changes nothing,
+                                               served on the address your ssh came in on; it lasts until the server stops
   tabula stop [dir]                            stop that server
   tabula boards                                every board of the workspace: token, title, project, archived
   tabula project create <name> | list          projects: folders that hold boards
@@ -65,6 +68,7 @@ const OPTIONS = {
   title: { type: "string" },
   port: { type: "string" },
   open: { type: "boolean" },
+  "read-only": { type: "boolean" },
   foreground: { type: "boolean" },
   page: { type: "string" },
   number: { type: "string" },
@@ -317,6 +321,33 @@ async function pathAfterStart(root: string, from: string): Promise<string> {
   return `${(JSON.parse(readFileSync(join(board, "board.json"), "utf8")) as { token: string }).token}/`;
 }
 
+/** The board's read-only path on its server, `<secret>/<token>/`. */
+async function readOnlyPath(board: string): Promise<string> {
+  const { secret } = (await workspaceCall(servedRoot(board), "GET", "/api/read-only")) as { secret: string };
+  return `${secret}/${await tokenOf(board)}/`;
+}
+
+/** The address the user's ssh landed on (the third field of SSH_CONNECTION), after cavitas's reach; "" off ssh. */
+function sshHost(): string {
+  const fields = (process.env.SSH_CONNECTION ?? "").split(" ");
+  return fields.length === 4 ? fields[2]! : "";
+}
+
+async function link(board: string): Promise<void> {
+  const root = servedRoot(board);
+  const path = await readOnlyPath(board);
+  const port = new URL(await base(root)).port;
+  const title = ((await call(board, "GET", "/api/board")) as { title: string }).title;
+  const lines = [`the read-only address of "${title}": it shows the board and changes nothing, and it lasts until the server stops`];
+  const host = sshHost();
+  if (host) {
+    const direct = (await workspaceCall(root, "POST", "/api/read-only/direct", { host })) as { host: string; port: number };
+    lines.push(`  http://${direct.host}:${direct.port}/${path}`, "served on the address your ssh came in on; the address is the secret, so treat it as one. If nothing answers, forward the port:");
+  } else lines.push("forward the port, then open the address:");
+  lines.push(`  ssh -L ${port}:127.0.0.1:${port} ${hostname()}`, `  http://localhost:${port}/${path}`);
+  process.stdout.write(`${lines.join("\n")}\n`);
+}
+
 async function watch(board: string, once: boolean): Promise<void> {
   const res = await fetch(`${await base(servedRoot(board))}/${await tokenOf(board)}/api/events`);
   if (!res.body) throw new Refused("the server sent no event stream", `tabula serve ${board}`);
@@ -393,9 +424,11 @@ async function main(argv: string[]): Promise<void> {
   if (verb === "open") {
     const from = sub ? resolve(sub) : values.board ? resolve(values.board) : process.cwd();
     const root = servedRoot(from);
-    process.exitCode = (await openOnDevice(await base(root), await pathFor(from))) ? 0 : 1;
+    const path = values["read-only"] ? await readOnlyPath(findBoard(values, sub)) : await pathFor(from);
+    process.exitCode = (await openOnDevice(await base(root), path)) ? 0 : 1;
     return;
   }
+  if (verb === "link") return link(findBoard(values, sub));
   if (verb === "boards") return print(await workspaceCall(findRoot(values, sub), "GET", "/api/boards"));
   if (verb === "project") {
     const root = findRoot(values);

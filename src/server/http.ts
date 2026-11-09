@@ -62,6 +62,11 @@ export function notFound(res: ServerResponse, path: string, method = "GET"): voi
   res.end(JSON.stringify({ error: `no ${method} ${path}`, fix: "tabula --help" }));
 }
 
+export function forbidden(res: ServerResponse, error: string, fix: string): void {
+  res.writeHead(403, { "content-type": "application/json" });
+  res.end(JSON.stringify({ error, fix }));
+}
+
 /** Server-sent events: one line of JSON per event to every listening browser. */
 export class Events {
   private clients = new Set<ServerResponse>();

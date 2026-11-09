@@ -5,7 +5,7 @@
  */
 import { useRef } from "react";
 import { useValue } from "tldraw";
-import { saveVariable, setValue, values, type Variable } from "./model";
+import { READ_ONLY, saveVariable, setValue, values, type Variable } from "./model";
 
 const SEND_EVERY_MS = 120;
 
@@ -26,14 +26,14 @@ export function Control({ page, name, variable }: { page: string; name: string; 
     return (
       <label className="variable">
         <span className="variable-name">{name}</span>
-        <input type="range" min={variable.min} max={variable.max} step={variable.step} value={Number(value)} onChange={(e) => change(Number(e.target.value))} onPointerDown={(e) => e.stopPropagation()} />
+        <input type="range" disabled={READ_ONLY} min={variable.min} max={variable.max} step={variable.step} value={Number(value)} onChange={(e) => change(Number(e.target.value))} onPointerDown={(e) => e.stopPropagation()} />
         <output>{value}</output>
       </label>
     );
   return (
     <label className="variable">
       <span className="variable-name">{name}</span>
-      <select value={String(value)} onChange={(e) => change(e.target.value)} onPointerDown={(e) => e.stopPropagation()}>
+      <select disabled={READ_ONLY} value={String(value)} onChange={(e) => change(e.target.value)} onPointerDown={(e) => e.stopPropagation()}>
         {variable.options.map((option) => (
           <option key={option}>{option}</option>
         ))}

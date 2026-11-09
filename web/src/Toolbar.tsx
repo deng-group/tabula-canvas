@@ -2,18 +2,21 @@
  * The tools: Select (V) picks and drags cards, Hand (H) pans, Text (T) places a text block where you click,
  * Comment (C) draws a comment box, Delete (Delete or Backspace) removes the selected cards from the board.
  */
-import { Hand, Maximize, MessageSquare, Minus, MousePointer2, Plus, Trash2, Type, type LucideIcon } from "lucide-react";
+import { Eye, Hand, Maximize, MessageSquare, Minus, MousePointer2, Plus, Trash2, Type, type LucideIcon } from "lucide-react";
 import { useEffect } from "react";
 import { useEditor, useValue, type Editor } from "tldraw";
 import { CARD, type CardShape } from "./CardShape";
-import { addTextCard, board, deleteCard, tool, type Tool } from "./model";
+import { addTextCard, board, deleteCard, READ_ONLY, tool, type Tool } from "./model";
 
-const TOOLS: { tool: Tool; label: string; key: string; icon: LucideIcon }[] = [
+const ALL_TOOLS: { tool: Tool; label: string; key: string; icon: LucideIcon }[] = [
   { tool: "select", label: "Select", key: "v", icon: MousePointer2 },
   { tool: "hand", label: "Hand", key: "h", icon: Hand },
   { tool: "text", label: "Text", key: "t", icon: Type },
   { tool: "comment", label: "Comment", key: "c", icon: MessageSquare },
 ];
+
+/** On the read-only address only the tools that look: Select and Hand. */
+const TOOLS = READ_ONLY ? ALL_TOOLS.slice(0, 2) : ALL_TOOLS;
 
 const ZOOM_MS = 160;
 
@@ -49,6 +52,7 @@ function selectedCards(editor: Editor): CardShape[] {
 }
 
 function removeSelected(editor: Editor): void {
+  if (READ_ONLY) return;
   const cards = selectedCards(editor);
   if (!cards.length) return;
   editor.selectNone();
@@ -92,9 +96,16 @@ export function Toolbar({ editor }: { editor: Editor }) {
           <entry.icon size={16} strokeWidth={1.75} />
         </button>
       ))}
-      <button className="icon-button danger" disabled={!selected} aria-label="Delete" onClick={() => removeSelected(editor)} data-tip="Delete  ⌫">
-        <Trash2 size={16} strokeWidth={1.75} />
-      </button>
+      {READ_ONLY ? (
+        <span className="read-only-mark">
+          <Eye size={15} strokeWidth={1.75} />
+          Read only
+        </span>
+      ) : (
+        <button className="icon-button danger" disabled={!selected} aria-label="Delete" onClick={() => removeSelected(editor)} data-tip="Delete  ⌫">
+          <Trash2 size={16} strokeWidth={1.75} />
+        </button>
+      )}
       <span className="rule vertical" />
       <Zoom editor={editor} />
     </div>
