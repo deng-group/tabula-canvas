@@ -172,14 +172,25 @@ button { font: inherit; color: inherit; }
 .message.mine { background: var(--raised); border: 1px solid var(--line-soft); }
 .message-author { font-size: 11px; color: var(--ink-faint); margin-bottom: 2px; }
 .message-shot { display: block; max-width: 100%; border-radius: 6px; border: 1px solid var(--line-soft); }
-.reply { height: 32px; border: 1px solid var(--line); border-radius: 9999px; padding: 0 12px; font: inherit; background: var(--raised); }
-.reply:focus { outline: 0; border-color: var(--line-strong); }
 .empty-note { color: var(--ink-muted); padding: 16px; max-width: 40ch; }
 
 .columns { display: flex; flex-direction: column; gap: 6px; padding: 10px; }
 .column { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: var(--radius-card); border: 1px solid transparent; transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease); }
 .column.over { background: var(--whisper); border-color: var(--line-strong); }
-.column-head { display: flex; align-items: center; gap: 8px; padding: 0 2px; font-weight: 500; }
+.column-head { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 28px; padding: 0 6px 0 2px; border: 0; border-radius: 8px; background: transparent; font-weight: 500; color: var(--ink); cursor: pointer; text-align: left; }
+.column-head:hover { background: var(--whisper); }
+.column-chevron { color: var(--ink-faint); transition: transform var(--dur-fast) var(--ease); }
+.column-head[aria-expanded="true"] .column-chevron { transform: rotate(90deg); }
+/* The comment input, shared by the canvas composer, the page comment bar and the reply bar. */
+.comment-input { display: flex; align-items: flex-end; gap: 6px; padding: 5px 5px 5px 14px; border: 1px solid var(--line); border-radius: 18px; background: var(--raised); transition: border-color var(--dur-fast) var(--ease); }
+.comment-input:focus-within { border-color: var(--line-strong); }
+.comment-input textarea { flex: 1; min-width: 0; min-height: 24px; padding: 3px 0; border: 0; outline: 0; resize: none; background: transparent; font: inherit; line-height: 1.4; color: var(--ink); caret-color: var(--ink); overflow-y: auto; }
+.comment-input textarea::placeholder { color: var(--ink-faint); }
+.comment-input textarea:disabled { color: var(--ink-muted); }
+.comment-send { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 9999px; background: var(--ink); color: var(--paper); cursor: pointer; transition: opacity var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease); }
+.comment-send:hover:not(:disabled) { background: #000; }
+.comment-send:disabled { background: var(--ash); color: var(--ink-faint); cursor: default; }
+.thread-scope { font-size: 11px; color: var(--ink-faint); }
 .column-count { font-family: var(--mono); font-size: 11px; color: var(--ink-faint); }
 .column-empty { color: var(--ink-faint); font-size: 12px; padding: 6px 2px; }
 .task { padding: 8px 10px; border: 1px solid var(--line-soft); border-radius: var(--radius-card); background: var(--raised); cursor: grab; display: flex; flex-direction: column; gap: 4px; touch-action: none; }
@@ -198,9 +209,8 @@ button { font: inherit; color: inherit; }
 .comment-tag { display: inline-grid; place-items: center; min-width: 20px; height: 20px; border-radius: 9999px; background: var(--ink); color: var(--paper); font-family: var(--mono); font-size: 11px; }
 .comment-box .comment-tag { position: absolute; top: -10px; left: -10px; }
 .comment-box.answered .comment-tag { background: var(--ok); }
-.composer { position: absolute; pointer-events: all; }
-.composer textarea { width: 300px; height: 64px; border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; font: inherit; background: var(--raised); box-shadow: var(--pane-shadow); resize: none; }
-.composer textarea:focus { outline: 0; border-color: var(--line-strong); }
+.composer { position: absolute; pointer-events: all; width: 320px; }
+.composer .comment-input { box-shadow: var(--pane-shadow); }
 
 /* Cards: the content. One border, no shadow inside the canvas, titles quiet. */
 .card { background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius-card); overflow: hidden; display: flex; flex-direction: column; }

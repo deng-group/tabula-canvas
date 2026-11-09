@@ -86,7 +86,8 @@ tabula show                                         # the whole board as JSON
 
 ## The user's comments
 
-The user draws a box over cards, or clicks one card (the comment is then about that card alone), and writes a message. Keep `tabula watch` running while you work on a board: it prints
+The user draws a box over cards, clicks one card (the comment is then about that card alone), or writes on the whole
+page from the panel (its `region` is null and its screenshot shows every card of the page). Keep `tabula watch` running while you work on a board: it prints
 one JSON line per comment or reply the user writes, with the page, the cards the box covers, the text and the path of a
 screenshot of the box. Read the screenshot, do the work, then answer in the thread:
 
@@ -94,6 +95,7 @@ screenshot of the box. Read the screenshot, do the work, then answer in the thre
 tabula watch                                        # blocks; --once returns after the first line
 tabula comments --open                              # the Queue: comments waiting for an agent, in the user's order, top first
 tabula comment reply <id> --text "Widened the table to 800 and sorted it by barrier"
+tabula comment add --text "..." [--region X,Y,W,H]    # your own comment; no region means the whole page
 ```
 
 Work the Queue top first: the user orders it by dragging on the Board tab. Only the user resolves a comment; your reply

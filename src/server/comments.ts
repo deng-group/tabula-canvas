@@ -50,7 +50,7 @@ export class CommentStore {
     this.comments.set(comment.id, comment);
   }
 
-  add(page: string, region: Region, text: string, author = USER, nonce?: string, cards?: string[]): Promise<BoardComment> {
+  add(page: string, region: Region | null, text: string, author = USER, nonce?: string, cards?: string[]): Promise<BoardComment> {
     if (!nonce) return this.create(page, region, text, author, cards);
     const earlier = this.sent.get(nonce);
     if (earlier) return earlier;
@@ -60,19 +60,19 @@ export class CommentStore {
     return made;
   }
 
-  /** `cards`, when given, names the cards the comment is about (a click on one card); otherwise they are the cards the region overlaps. */
-  private async create(page: string, region: Region, text: string, author: string, cards?: string[]): Promise<BoardComment> {
+  /** `cards`, when given, names the cards the comment is about (a click on one card); otherwise they are the cards the region overlaps, or none for a comment on the whole page. */
+  private async create(page: string, region: Region | null, text: string, author: string, cards?: string[]): Promise<BoardComment> {
     this.store.page(page);
     if (!text.trim()) throw new Refused("a comment needs a message", 'tabula comment add --page <page> --region x,y,w,h --text "<message>"');
-    if (region.length !== 4 || region.some((v) => !Number.isFinite(v)) || region[2] <= 0 || region[3] <= 0)
-      throw new Refused(`a region is x,y,w,h with positive w and h; got ${region.join(",")}`, "--region 0,0,400,300");
+    if (region !== null && (!Array.isArray(region) || region.length !== 4 || region.some((v) => !Number.isFinite(v)) || region[2] <= 0 || region[3] <= 0))
+      throw new Refused(`a region is x,y,w,h with positive w and h; got ${JSON.stringify(region)}`, "--region 0,0,400,300, or no --region for the whole page");
     for (const card of cards ?? []) this.store.card(page, card);
     const now = new Date().toISOString();
     const comment: BoardComment = {
       id: commentId(new Date(), Math.random()),
       page,
       region,
-      cards: cards ?? coveredCards(region, this.store.cardsOf(page)),
+      cards: cards ?? (region ? coveredCards(region, this.store.cardsOf(page)) : []),
       thread: [{ author, at: now, text }],
       status: statusAfter(author),
       createdAt: now,
@@ -138,7 +138,9 @@ export class CommentStore {
     this.browser ??= this.launch();
     const browser = await this.browser;
     if (!browser) return null;
-    const [x, y, w, h] = comment.region;
+    const box = comment.region ?? this.pageBounds(comment.page);
+    if (!box) return null;
+    const [x, y, w, h] = box;
     const scale = Math.min(2, 1600 / w, 1200 / h);
     const page = await browser.newPage({ viewport: { width: Math.ceil(w * scale), height: Math.ceil(h * scale) } });
     try {
@@ -152,6 +154,20 @@ export class CommentStore {
     } finally {
       await page.close();
     }
+  }
+
+  /** Every card of a page with a margin around them: what a comment on the whole page shows. */
+  private pageBounds(page: string): Region | null {
+    const cards = this.store.cardsOf(page);
+    if (!cards.length) return null;
+    let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+    for (const card of cards) {
+      left = Math.min(left, card.x);
+      top = Math.min(top, card.y);
+      right = Math.max(right, card.x + card.w);
+      bottom = Math.max(bottom, card.y + card.h);
+    }
+    return [left - 24, top - 24, right - left + 48, bottom - top + 48];
   }
 
   async close(): Promise<void> {

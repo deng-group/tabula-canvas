@@ -20,7 +20,8 @@ export interface CommentMessage {
 export interface BoardComment {
   id: string;
   page: string;
-  region: Region;
+  /** The box the comment was drawn on, in page coordinates; null for a comment on the whole page. */
+  region: Region | null;
   cards: string[];
   thread: CommentMessage[];
   status: CommentStatus;

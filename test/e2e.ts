@@ -205,6 +205,22 @@ try {
   const queue = (await (await fetch(`${base}/api/queue`)).json()) as unknown[];
   check("a held comment leaves the agents' queue", queue.length === 0, `${queue.length} in queue`);
 
+  await page.locator("section.column[aria-label='Done'] .column-head").click();
+  await page.waitForTimeout(200);
+  check("a board column collapses from its header", (await page.locator("section.column[aria-label='Done'] .column-head").getAttribute("aria-expanded")) === "false");
+  await page.getByRole("tab", { name: "Comments" }).click();
+  await page.getByLabel("Comment on this page").fill("the whole page looks off");
+  await page.locator(".thread-list > .comment-input .comment-send").click();
+  await page.waitForFunction(() => [...document.querySelectorAll(".thread")].some((t) => t.textContent?.includes("the whole page looks off")), null, { timeout: 30_000 });
+  const pageWide = ((await (await fetch(`${base}/api/comments`)).json()) as { region: unknown; thread: { text: string; shot?: string }[] }[]).find((c) => c.thread[0]?.text === "the whole page looks off");
+  check("the send button sends a comment on the whole page", !!pageWide && pageWide.region === null, JSON.stringify(pageWide?.region));
+  check("a whole-page comment has a screenshot of the page", !!pageWide?.thread[0]?.shot);
+  await page.locator(".thread-press", { hasText: "the whole page looks off" }).click();
+  await page.getByLabel("Reply").fill("and the chart axis");
+  await page.getByLabel("Reply").press("Enter");
+  await page.waitForFunction(() => [...document.querySelectorAll(".message")].some((m) => m.textContent?.includes("and the chart axis")), null, { timeout: 30_000 });
+  check("the shared input sends a reply", true);
+
   await page.reload();
   await page.locator(".card-table td").first().waitFor({ timeout: 20_000 });
   check("after a reload the value and outputs are the server's", (await page.locator(".card-table td").first().textContent()) === "7");

@@ -149,7 +149,7 @@ export class BoardServer {
     this.route("GET", "/api/comments", () => this.comments.list());
     this.route("GET", "/api/queue", () => queueOrder(this.comments.list()));
     this.route("POST", "/api/comments", async (_req, _p, body) => {
-      const region = body.region as Region;
+      const region = body.region === undefined || body.region === null ? null : (body.region as Region);
       const comment = await this.comments.add(text(body.page, "page", "--page <page>"), region, text(body.text, "text", '--text "<message>"'), typeof body.author === "string" ? body.author : USER, typeof body.nonce === "string" ? body.nonce : undefined, Array.isArray(body.cards) ? body.cards.map(String) : undefined);
       this.emit({ type: "comment", comment, message: comment.thread[0] });
       return comment;

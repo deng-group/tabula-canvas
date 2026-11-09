@@ -57,7 +57,7 @@ export type CommentStatus = "open" | "answered" | "held" | "resolved";
 export interface BoardComment {
   id: string;
   page: string;
-  region: [number, number, number, number];
+  region: [number, number, number, number] | null;
   cards: string[];
   thread: CommentMessage[];
   status: CommentStatus;
@@ -133,7 +133,7 @@ export const addPage = (id: string, title: string) => call("POST", "/api/pages",
 
 export const renamePage = (id: string, title: string) => call("PATCH", `/api/pages/${id}`, { title });
 
-export const addComment = (page: string, region: [number, number, number, number], text: string, nonce: string, cards?: string[]) =>
+export const addComment = (page: string, region: [number, number, number, number] | null, text: string, nonce: string, cards?: string[]) =>
   call("POST", "/api/comments", { page, region, text, nonce, cards }) as Promise<BoardComment>;
 
 export const moveComment = (id: string, change: { status?: CommentStatus; rank?: number }) => call("PATCH", `/api/comments/${id}`, change);

@@ -3,7 +3,8 @@
  * the whole card, then write. The canvas draws only the comment opened in the panel, never the rest. A comment is
  * sent once: the composer locks while it sends, and the server answers a repeated send with the comment it made.
  */
-import { useRef, useState } from "react";
+import { useState } from "react";
+import { CommentInput } from "./CommentInput";
 import { useEditor, useValue, type Editor } from "tldraw";
 import { CARD, type CardShape } from "./CardShape";
 import { addComment, comments, openComment, tool } from "./model";
@@ -33,9 +34,6 @@ export function CommentLayer() {
   const [start, setStart] = useState<{ x: number; y: number; sx: number; sy: number } | null>(null);
   const [box, setBox] = useState<Box | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
-  const [text, setText] = useState("");
-  const [sending, setSending] = useState(false);
-  const lock = useRef(false);
   const toPage = (event: React.PointerEvent) => editor.screenToPage({ x: event.clientX, y: event.clientY });
   const screenBox = ([x, y, w, h]: Box) => {
     const a = editor.pageToViewport({ x, y });
@@ -45,31 +43,21 @@ export function CommentLayer() {
   const discard = () => {
     setBox(null);
     setPicked(null);
-    setText("");
   };
-  const send = async () => {
-    if (lock.current || !box || !text.trim()) return;
-    lock.current = true;
-    setSending(true);
-    const nonce = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    try {
-      await addComment(page, box, text.trim(), nonce, picked ? [picked] : undefined);
-      discard();
-      tool.set("select");
-    } finally {
-      lock.current = false;
-      setSending(false);
-    }
+  const send = async (text: string) => {
+    if (!box) return;
+    await addComment(page, box, text, `${Date.now()}-${Math.random().toString(36).slice(2)}`, picked ? [picked] : undefined);
+    discard();
+    tool.set("select");
   };
   return (
     <div className="comment-layer">
-      {opened && opened.page === page ? <div className={`comment-box ${opened.status}`} style={screenBox(opened.region)} /> : null}
+      {opened && opened.page === page && opened.region ? <div className={`comment-box ${opened.status}`} style={screenBox(opened.region)} /> : null}
       {active ? (
         <div
           className="comment-capture"
           onPointerDown={(event) => {
             event.stopPropagation();
-            if (sending) return;
             const at = toPage(event);
             setStart({ x: at.x, y: at.y, sx: event.clientX, sy: event.clientY });
             setBox(null);
@@ -94,21 +82,14 @@ export function CommentLayer() {
         <>
           <div className="comment-box drawing" style={screenBox(box)} />
           <div className="composer" style={{ left: screenBox(box).left, top: screenBox(box).top + screenBox(box).height + 8 }} onPointerDown={(e) => e.stopPropagation()}>
-            <textarea
+            <CommentInput
               autoFocus
-              value={text}
-              disabled={sending}
-              placeholder={sending ? "Sending" : "Comment; Enter sends, Esc discards"}
-              onChange={(e) => setText(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  void send();
-                }
-                if (e.key === "Escape") {
-                  discard();
-                  tool.set("select");
-                }
+              placeholder="Comment on this"
+              label="Comment on the selected box"
+              onSend={send}
+              onCancel={() => {
+                discard();
+                tool.set("select");
               }}
             />
           </div>

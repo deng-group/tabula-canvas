@@ -12,10 +12,11 @@
 import { closestCorners, DndContext, DragOverlay, PointerSensor, useDroppable, useSensor, useSensors, type DragEndEvent, type DragStartEvent } from "@dnd-kit/core";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Check, KanbanSquare, MessageSquare, PanelRight } from "lucide-react";
+import { Check, ChevronRight, KanbanSquare, MessageSquare, PanelRight } from "lucide-react";
+import { CommentInput } from "./CommentInput";
 import { useEffect, useRef, useState } from "react";
 import { useValue, type Editor } from "tldraw";
-import { board, comments, moveComment, openComment, rankOf, replyComment, resolveComment, type BoardComment, type CommentStatus } from "./model";
+import { addComment, board, comments, moveComment, openComment, rankOf, replyComment, resolveComment, type BoardComment, type CommentStatus } from "./model";
 
 const OPEN_KEY = "tabula.panel";
 const WIDTH_KEY = "tabula.panel.width";
@@ -58,6 +59,7 @@ function show(editor: Editor, comment: BoardComment): void {
   }
   openComment.set(comment.id);
   if (editor.getCurrentPageId() !== `page:${comment.page}`) editor.setCurrentPage(`page:${comment.page}` as never);
+  if (!comment.region) return;
   const [x, y, w, h] = comment.region;
   const view = editor.getViewportPageBounds();
   const inside = x >= view.minX && y >= view.minY && x + w <= view.maxX && y + h <= view.maxY;
@@ -66,19 +68,14 @@ function show(editor: Editor, comment: BoardComment): void {
 
 function Thread({ editor, comment }: { editor: Editor; comment: BoardComment }) {
   const open = useValue("open", () => openComment.get() === comment.id, [comment.id]);
-  const [reply, setReply] = useState("");
   const first = comment.thread[0];
   const rest = comment.thread.slice(1);
-  const send = () => {
-    if (!reply.trim()) return;
-    void replyComment(comment.id, reply.trim());
-    setReply("");
-  };
   return (
     <article className={open ? "thread open" : "thread"} data-status={comment.status}>
       <div className="thread-press" role="button" tabIndex={0} aria-expanded={open} onClick={() => show(editor, comment)} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), show(editor, comment))}>
         <div className="thread-head">
           <span className="thread-status">{STATUS_WORDS[comment.status]}</span>
+          {comment.region ? null : <span className="thread-scope">whole page</span>}
           <span className="thread-age">{age(comment.updatedAt)}</span>
         </div>
         {first ? <div className="message mine">{first.text}</div> : null}
@@ -98,7 +95,7 @@ function Thread({ editor, comment }: { editor: Editor; comment: BoardComment }) 
         </button>
       ) : null}
       {open && comment.status !== "resolved" ? (
-        <input className="reply" value={reply} placeholder="Reply" onChange={(e) => setReply(e.target.value)} onKeyDown={(e) => e.key === "Enter" && send()} />
+        <CommentInput placeholder="Reply" label="Reply" onSend={(text) => replyComment(comment.id, text)} />
       ) : null}
     </article>
   );
@@ -110,9 +107,10 @@ function CommentsTab({ editor }: { editor: Editor }) {
   const here: BoardComment[] = [];
   for (const comment of all) if (comment.page === page && comment.status !== "resolved") here.push(comment);
   here.sort((a, b) => ORDER[a.status] - ORDER[b.status] || rankOf(a) - rankOf(b));
-  if (!here.length) return <div className="empty-note">No open comments on this page. With the comment tool (C), drag a box over the cards or click a card, then write.</div>;
   return (
     <div className="thread-list">
+      <CommentInput placeholder="Comment on this page" label="Comment on this page" onSend={(text) => addComment(page, null, text, `${Date.now()}-${Math.random().toString(36).slice(2)}`)} />
+      {here.length ? null : <div className="empty-note">No open comments on this page. Write one above, or with the comment tool (C) drag a box over the cards or click a card.</div>}
       {here.map((comment) => (
         <Thread key={comment.id} editor={editor} comment={comment} />
       ))}
@@ -160,17 +158,27 @@ function SortableTask({ comment, pageTitle, onOpen }: { comment: BoardComment; p
   );
 }
 
+/** A column, collapsed or expanded by its header (remembered per browser); a collapsed column still takes a dropped task. */
 function Column({ status, title, empty, cards, pageTitles, onOpen }: { status: CommentStatus; title: string; empty: string; cards: BoardComment[]; pageTitles: Record<string, string>; onOpen: (c: BoardComment) => void }) {
   const { setNodeRef, isOver } = useDroppable({ id: `column:${status}`, data: { status } });
+  const key = `tabula.column.${status}`;
+  const [shut, setShut] = useState(() => stored(key) === "shut");
+  const flip = () => {
+    store(key, shut ? "open" : "shut");
+    setShut(!shut);
+  };
   return (
     <section ref={setNodeRef} className={isOver ? "column over" : "column"} aria-label={title}>
-      <header className="column-head">
+      <button className="column-head" aria-expanded={!shut} onClick={flip}>
+        <ChevronRight className="column-chevron" size={14} strokeWidth={1.75} />
         <span>{title}</span>
         <span className="column-count">{cards.length}</span>
-      </header>
-      <SortableContext items={cards.map((c) => c.id)} strategy={verticalListSortingStrategy}>
-        {cards.length ? cards.map((comment) => <SortableTask key={comment.id} comment={comment} pageTitle={pageTitles[comment.page] ?? comment.page} onOpen={() => onOpen(comment)} />) : <div className="column-empty">{empty}</div>}
-      </SortableContext>
+      </button>
+      {shut ? null : (
+        <SortableContext items={cards.map((c) => c.id)} strategy={verticalListSortingStrategy}>
+          {cards.length ? cards.map((comment) => <SortableTask key={comment.id} comment={comment} pageTitle={pageTitles[comment.page] ?? comment.page} onOpen={() => onOpen(comment)} />) : <div className="column-empty">{empty}</div>}
+        </SortableContext>
+      )}
     </section>
   );
 }
