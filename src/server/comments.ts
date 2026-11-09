@@ -5,7 +5,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { coveredCards, Refused, type Region } from "../core/board.js";
-import { commentId, statusAfter, USER, type BoardComment } from "../core/comments.js";
+import { commentId, statusAfter, USER, type BoardComment, type CommentStatus } from "../core/comments.js";
 import type { BoardStore } from "./store.js";
 import { writeAtomic } from "./store.js";
 
@@ -14,6 +14,8 @@ type Browser = import("playwright").Browser;
 export class CommentStore {
   private comments = new Map<string, BoardComment>();
   private browser: Promise<Browser | null> | null = null;
+  /** The comment each client nonce made, so a send repeated by a double Enter or a retry makes one comment. */
+  private sent = new Map<string, Promise<BoardComment>>();
 
   constructor(
     private readonly store: BoardStore,
@@ -48,17 +50,29 @@ export class CommentStore {
     this.comments.set(comment.id, comment);
   }
 
-  async add(page: string, region: Region, text: string, author = USER): Promise<BoardComment> {
+  add(page: string, region: Region, text: string, author = USER, nonce?: string, cards?: string[]): Promise<BoardComment> {
+    if (!nonce) return this.create(page, region, text, author, cards);
+    const earlier = this.sent.get(nonce);
+    if (earlier) return earlier;
+    const made = this.create(page, region, text, author, cards);
+    this.sent.set(nonce, made);
+    made.catch(() => this.sent.delete(nonce));
+    return made;
+  }
+
+  /** `cards`, when given, names the cards the comment is about (a click on one card); otherwise they are the cards the region overlaps. */
+  private async create(page: string, region: Region, text: string, author: string, cards?: string[]): Promise<BoardComment> {
     this.store.page(page);
     if (!text.trim()) throw new Refused("a comment needs a message", 'tabula comment add --page <page> --region x,y,w,h --text "<message>"');
     if (region.length !== 4 || region.some((v) => !Number.isFinite(v)) || region[2] <= 0 || region[3] <= 0)
       throw new Refused(`a region is x,y,w,h with positive w and h; got ${region.join(",")}`, "--region 0,0,400,300");
+    for (const card of cards ?? []) this.store.card(page, card);
     const now = new Date().toISOString();
     const comment: BoardComment = {
       id: commentId(new Date(), Math.random()),
       page,
       region,
-      cards: coveredCards(region, this.store.cardsOf(page)),
+      cards: cards ?? coveredCards(region, this.store.cardsOf(page)),
       thread: [{ author, at: now, text }],
       status: statusAfter(author),
       createdAt: now,
@@ -73,7 +87,8 @@ export class CommentStore {
   async reply(id: string, text: string, author: string): Promise<BoardComment> {
     const comment = this.get(id);
     if (!text.trim()) throw new Refused("a reply needs a message", `tabula comment reply ${id} --text "<message>"`);
-    if (comment.status === "resolved" && author !== USER) throw new Refused(`comment ${id} is resolved; only the user reopens it`, "tabula comments --open");
+    if ((comment.status === "resolved" || comment.status === "held") && author !== USER)
+      throw new Refused(`comment ${id} is ${comment.status}; agents leave it until the user moves it back to the queue`, "tabula comments --open");
     const shot = author === USER ? await this.shoot(comment, `shot-${comment.thread.length}.png`) : null;
     comment.thread.push({ author, at: new Date().toISOString(), text, ...(shot ? { shot } : {}) });
     comment.status = statusAfter(author);
@@ -86,6 +101,23 @@ export class CommentStore {
     if (author !== USER) throw new Refused("only the user resolves a comment; an agent's reply marks it answered", `tabula comment reply ${id} --text "<what was done>"`);
     const comment = this.get(id);
     comment.status = "resolved";
+    comment.updatedAt = new Date().toISOString();
+    this.save(comment);
+    return comment;
+  }
+
+  /** A move on the board: the user parks, releases, resolves or reopens a comment, or sets its place in the Queue. */
+  move(id: string, author: string, status?: CommentStatus, rank?: number): BoardComment {
+    if (author !== USER) throw new Refused("only the user moves comments on the board", `tabula comment reply ${id} --text "<answer>"`);
+    const comment = this.get(id);
+    if (status !== undefined) {
+      if (!["open", "answered", "held", "resolved"].includes(status)) throw new Refused(`no status ${status}`, "status is open, answered, held or resolved");
+      comment.status = status;
+    }
+    if (rank !== undefined) {
+      if (!Number.isFinite(rank)) throw new Refused("rank must be a number", "rank: the midpoint of the new neighbours' ranks");
+      comment.rank = rank;
+    }
     comment.updatedAt = new Date().toISOString();
     this.save(comment);
     return comment;

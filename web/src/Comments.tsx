@@ -1,63 +1,93 @@
 /**
- * Region comments, after folio's: press Comment, drag a box over the cards, write a message. The server records the
- * cards the box covers and a screenshot of it; agents read it with `tabula watch` and answer in the thread; only the
- * user resolves.
+ * Comments on the canvas, after folio's: with the comment tool, drag a box over the cards, or click one card to take
+ * the whole card, then write. The canvas draws only the comment opened in the panel, never the rest. A comment is
+ * sent once: the composer locks while it sends, and the server answers a repeated send with the comment it made.
  */
-import { Check, MessagesSquare } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useEditor, useValue, type Editor } from "tldraw";
-import { addComment, comments, replyComment, resolveComment, tool, type BoardComment } from "./model";
-
-const currentPage = (editor: Editor) => editor.getCurrentPageId().slice("page:".length);
+import { CARD, type CardShape } from "./CardShape";
+import { addComment, comments, openComment, tool } from "./model";
 
 type Box = [number, number, number, number];
 
-/** Drawn in front of the canvas: the current page's comment boxes, and the box being drawn. */
+const CLICK_PX = 4;
+const currentPage = (editor: Editor) => editor.getCurrentPageId().slice("page:".length);
+
+/** The card under a page point, as a comment region: its whole box, and its id. */
+function cardAt(editor: Editor, point: { x: number; y: number }): { box: Box; card: string } | null {
+  const shape = editor.getShapeAtPoint(point, { hitInside: true, renderingOnly: true });
+  if (!shape || shape.type !== CARD) return null;
+  const card = shape as CardShape;
+  return { box: [Math.round(card.x), Math.round(card.y), Math.round(card.props.w), Math.round(card.props.h)], card: card.props.card };
+}
+
 export function CommentLayer() {
   const editor = useEditor();
   const active = useValue("commenting", () => tool.get() === "comment", []);
-  const all = useValue(comments);
+  const opened = useValue("opened", () => {
+    const id = openComment.get();
+    return id ? comments.get().find((c) => c.id === id) ?? null : null;
+  }, []);
   const page = useValue("page", () => currentPage(editor), [editor]);
   useValue("camera", () => editor.getCamera(), [editor]);
-  const [start, setStart] = useState<[number, number] | null>(null);
+  const [start, setStart] = useState<{ x: number; y: number; sx: number; sy: number } | null>(null);
   const [box, setBox] = useState<Box | null>(null);
+  const [picked, setPicked] = useState<string | null>(null);
   const [text, setText] = useState("");
+  const [sending, setSending] = useState(false);
+  const lock = useRef(false);
   const toPage = (event: React.PointerEvent) => editor.screenToPage({ x: event.clientX, y: event.clientY });
   const screenBox = ([x, y, w, h]: Box) => {
     const a = editor.pageToViewport({ x, y });
     const b = editor.pageToViewport({ x: x + w, y: y + h });
     return { left: a.x, top: a.y, width: b.x - a.x, height: b.y - a.y };
   };
-  const send = async () => {
-    if (box && text.trim()) await addComment(page, box, text.trim());
+  const discard = () => {
     setBox(null);
+    setPicked(null);
     setText("");
-    tool.set("select");
   };
-  const shown: BoardComment[] = [];
-  for (const comment of all) if (comment.page === page && comment.status !== "resolved") shown.push(comment);
+  const send = async () => {
+    if (lock.current || !box || !text.trim()) return;
+    lock.current = true;
+    setSending(true);
+    const nonce = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    try {
+      await addComment(page, box, text.trim(), nonce, picked ? [picked] : undefined);
+      discard();
+      tool.set("select");
+    } finally {
+      lock.current = false;
+      setSending(false);
+    }
+  };
   return (
     <div className="comment-layer">
-      {shown.map((comment, index) => (
-        <div key={comment.id} className={`comment-box ${comment.status}`} style={screenBox(comment.region)}>
-          <span className="comment-tag">{index + 1}</span>
-        </div>
-      ))}
+      {opened && opened.page === page ? <div className={`comment-box ${opened.status}`} style={screenBox(opened.region)} /> : null}
       {active ? (
         <div
           className="comment-capture"
           onPointerDown={(event) => {
             event.stopPropagation();
+            if (sending) return;
             const at = toPage(event);
-            setStart([at.x, at.y]);
+            setStart({ x: at.x, y: at.y, sx: event.clientX, sy: event.clientY });
             setBox(null);
+            setPicked(null);
           }}
           onPointerMove={(event) => {
             if (!start) return;
             const at = toPage(event);
-            setBox([Math.min(start[0], at.x), Math.min(start[1], at.y), Math.abs(at.x - start[0]), Math.abs(at.y - start[1])]);
+            setBox([Math.min(start.x, at.x), Math.min(start.y, at.y), Math.abs(at.x - start.x), Math.abs(at.y - start.y)]);
           }}
-          onPointerUp={() => setStart(null)}
+          onPointerUp={(event) => {
+            if (start && Math.abs(event.clientX - start.sx) < CLICK_PX && Math.abs(event.clientY - start.sy) < CLICK_PX) {
+              const hit = cardAt(editor, { x: start.x, y: start.y });
+              setBox(hit?.box ?? null);
+              setPicked(hit?.card ?? null);
+            }
+            setStart(null);
+          }}
         />
       ) : null}
       {active && box && box[2] > 4 && box[3] > 4 ? (
@@ -67,7 +97,8 @@ export function CommentLayer() {
             <textarea
               autoFocus
               value={text}
-              placeholder="Comment; Enter sends, Esc discards"
+              disabled={sending}
+              placeholder={sending ? "Sending" : "Comment; Enter sends, Esc discards"}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
@@ -75,79 +106,13 @@ export function CommentLayer() {
                   void send();
                 }
                 if (e.key === "Escape") {
-                  setBox(null);
-                  setText("");
+                  discard();
                   tool.set("select");
                 }
               }}
             />
           </div>
         </>
-      ) : null}
-    </div>
-  );
-}
-
-function Thread({ comment, number }: { comment: BoardComment; number: number }) {
-  const [reply, setReply] = useState("");
-  return (
-    <div className={`thread ${comment.status}`}>
-      <div className="thread-head">
-        <span className="comment-tag">{number}</span>
-        <span className="thread-status">{comment.status === "open" ? "waiting for an agent" : comment.status === "answered" ? "answered" : "resolved"}</span>
-        <span className="thread-cards">{comment.cards.join(", ")}</span>
-        {comment.status !== "resolved" ? (
-          <button className="icon-button" aria-label="Resolve" data-tip="Resolve" onClick={() => void resolveComment(comment.id)}>
-            <Check size={15} strokeWidth={1.75} />
-          </button>
-        ) : null}
-      </div>
-      {comment.thread.map((message, i) => (
-        <div key={i} className={message.author === "user" ? "message mine" : "message"}>
-          <div className="message-author">{message.author}</div>
-          <div>{message.text}</div>
-          {message.shot ? <img className="message-shot" src={`/comments/${comment.id}/${message.shot}`} /> : null}
-        </div>
-      ))}
-      {comment.status !== "resolved" ? (
-        <input
-          className="reply"
-          value={reply}
-          placeholder="Reply"
-          onChange={(e) => setReply(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && reply.trim()) {
-              void replyComment(comment.id, reply.trim());
-              setReply("");
-            }
-          }}
-        />
-      ) : null}
-    </div>
-  );
-}
-
-export function CommentsPanel({ editor }: { editor: Editor }) {
-  const active = useValue("commenting", () => tool.get() === "comment", []);
-  const all = useValue(comments);
-  const page = useValue("page", () => currentPage(editor), [editor]);
-  const [open, setOpen] = useState(false);
-  const here: BoardComment[] = [];
-  for (const comment of all) if (comment.page === page && comment.status !== "resolved") here.push(comment);
-  return (
-    <div className="comments">
-      <button className="pill pane threads-toggle" aria-pressed={open} onClick={() => setOpen(!open)}>
-        <MessagesSquare size={15} strokeWidth={1.75} />
-        Comments
-        {here.length ? <span className="count">{here.length}</span> : null}
-      </button>
-      {open ? (
-        <div className="threads pane">
-          {here.length === 0 ? <div className="empty-note">No open comments on this page. Choose the comment tool (C) and drag a box over the cards to start one.</div> : null}
-          {here.map((comment, index) => (
-            <Thread key={comment.id} comment={comment} number={index + 1} />
-          ))}
-        </div>
       ) : null}
     </div>
   );

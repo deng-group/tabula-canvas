@@ -52,14 +52,21 @@ export interface CommentMessage {
   shot?: string;
 }
 
+export type CommentStatus = "open" | "answered" | "held" | "resolved";
+
 export interface BoardComment {
   id: string;
   page: string;
   region: [number, number, number, number];
   cards: string[];
   thread: CommentMessage[];
-  status: "open" | "answered" | "resolved";
+  status: CommentStatus;
+  rank?: number;
+  createdAt: string;
+  updatedAt: string;
 }
+
+export const rankOf = (comment: BoardComment) => comment.rank ?? Date.parse(comment.createdAt);
 
 /** Which browser tab sent a change, so its own echo from the server is not applied twice. */
 export const TAB = Math.random().toString(36).slice(2);
@@ -71,6 +78,8 @@ export const comments = atom<BoardComment[]>("comments", []);
 export type Tool = "select" | "hand" | "text" | "comment";
 export const tool = atom<Tool>("tool", "select");
 export const problem = atom<string | null>("problem", null);
+/** The comment opened in the panel: the only one whose box the canvas draws. */
+export const openComment = atom<string | null>("openComment", null);
 
 export const cardKey = (page: string, card: string) => `${page}/${card}`;
 
@@ -124,7 +133,10 @@ export const addPage = (id: string, title: string) => call("POST", "/api/pages",
 
 export const renamePage = (id: string, title: string) => call("PATCH", `/api/pages/${id}`, { title });
 
-export const addComment = (page: string, region: [number, number, number, number], text: string) => call("POST", "/api/comments", { page, region, text });
+export const addComment = (page: string, region: [number, number, number, number], text: string, nonce: string, cards?: string[]) =>
+  call("POST", "/api/comments", { page, region, text, nonce, cards }) as Promise<BoardComment>;
+
+export const moveComment = (id: string, change: { status?: CommentStatus; rank?: number }) => call("PATCH", `/api/comments/${id}`, change);
 
 export const replyComment = (id: string, text: string) => call("POST", `/api/comments/${id}/messages`, { text });
 

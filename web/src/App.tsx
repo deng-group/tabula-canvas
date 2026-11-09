@@ -7,7 +7,8 @@ import { useEffect, useState } from "react";
 import { Tldraw, useValue, type Editor, type TLPageId, type TLShapeId } from "tldraw";
 import "tldraw/tldraw.css";
 import { CARD, CardShapeUtil, type CardShape } from "./CardShape";
-import { CommentLayer, CommentsPanel } from "./Comments";
+import { CommentLayer } from "./Comments";
+import { Panel } from "./Panel";
 import { board, cardKey, cardStates, loadBoard, loadComments, problem, saveCard, setValue, TAB, type Board, type Card } from "./model";
 import { Rail } from "./Rail";
 import { fitCards, TextPlacer, Toolbar } from "./Toolbar";
@@ -181,7 +182,7 @@ export function App() {
         <>
           <Rail editor={editor} />
           <Toolbar editor={editor} />
-          <CommentsPanel editor={editor} />
+          <Panel editor={editor} />
         </>
       ) : null}
       {message && !SHOT_PAGE ? <div className="problem">{message}</div> : null}

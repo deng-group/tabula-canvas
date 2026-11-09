@@ -27,9 +27,11 @@ export function fitCards(editor: Editor, animate = true): void {
   const bounds = editor.getCurrentPageBounds();
   if (!bounds) return;
   const viewport = editor.getViewportScreenBounds();
-  const rail = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--rail-w")) || 0;
+  const style = getComputedStyle(document.documentElement);
+  const rail = parseFloat(style.getPropertyValue("--rail-w")) || 0;
+  const panel = parseFloat(style.getPropertyValue("--panel-w")) || 0;
   const left = rail ? rail + 24 : 0;
-  const width = viewport.w - left;
+  const width = viewport.w - left - (panel ? panel + 24 : 0);
   const zoom = Math.min(1, (width - 120) / bounds.w, (viewport.h - 160) / bounds.h);
   const centreX = left + width / 2;
   editor.setCamera({ x: centreX / zoom - bounds.midX, y: viewport.h / 2 / zoom - bounds.midY, z: zoom }, animate ? { animation: { duration: ZOOM_MS } } : { immediate: true });

@@ -8,7 +8,7 @@ import { connect, createServer as createTcpServer } from "node:net";
 import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Refused, type Card, type Region } from "../core/board.js";
-import { USER } from "../core/comments.js";
+import { queueOrder, USER } from "../core/comments.js";
 import { CommentStore } from "./comments.js";
 import { Runner, type CardState } from "./runner.js";
 import { BoardStore } from "./store.js";
@@ -147,9 +147,10 @@ export class BoardServer {
       return { queued: id };
     });
     this.route("GET", "/api/comments", () => this.comments.list());
+    this.route("GET", "/api/queue", () => queueOrder(this.comments.list()));
     this.route("POST", "/api/comments", async (_req, _p, body) => {
       const region = body.region as Region;
-      const comment = await this.comments.add(text(body.page, "page", "--page <page>"), region, text(body.text, "text", '--text "<message>"'), typeof body.author === "string" ? body.author : USER);
+      const comment = await this.comments.add(text(body.page, "page", "--page <page>"), region, text(body.text, "text", '--text "<message>"'), typeof body.author === "string" ? body.author : USER, typeof body.nonce === "string" ? body.nonce : undefined, Array.isArray(body.cards) ? body.cards.map(String) : undefined);
       this.emit({ type: "comment", comment, message: comment.thread[0] });
       return comment;
     });
@@ -160,6 +161,11 @@ export class BoardServer {
     });
     this.route("POST", "/api/comments/([^/]+)/resolve", (_req, [id], body) => {
       const comment = this.comments.resolve(id!, typeof body.author === "string" ? body.author : USER);
+      this.emit({ type: "comment", comment, message: null });
+      return comment;
+    });
+    this.route("PATCH", "/api/comments/([^/]+)", (_req, [id], body) => {
+      const comment = this.comments.move(id!, typeof body.author === "string" ? body.author : USER, body.status as never, typeof body.rank === "number" ? body.rank : undefined);
       this.emit({ type: "comment", comment, message: null });
       return comment;
     });

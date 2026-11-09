@@ -80,7 +80,8 @@ One file per card, so two agents editing two cards never write the same file. Th
 | Zoom | pinch, Cmd/Ctrl + or −, Cmd/Ctrl 0 for 100%, Shift 1 to fit the cards |
 | Write | Text tool (T) and click; double-click a text block to edit it, Esc or a click elsewhere to finish |
 | Delete | select cards, then Delete or Backspace |
-| Comment | Comment tool (C), drag a box, type, Enter |
+| Comment | Comment tool (C), drag a box or click one card, type, Enter; the canvas shows a comment's box only while it is open in the right panel |
+| Board | the right panel's Board tab: Queue (agents work it top first; drag to reorder), Answered, Held (agents leave it), Done; drag between columns to park, release, resolve or reopen |
 | Pages | the left panel (toggle top left, drag its edge to resize); click a page, double-click to rename, New page to add |
 | Controls | each variable's slider or select is a card: drag it by its name anywhere; the panel's button puts a missing one back |
 

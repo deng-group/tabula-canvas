@@ -38,7 +38,7 @@ const HELP = `tabula: a canvas of live cards driven by page variables
   tabula card rm <id> [--page P]                text blocks too
   tabula card run <id> [--page P]              run again, ignoring the cache
 
-  tabula comments [--open]                     every comment (or only those waiting for an agent)
+  tabula comments [--open]                     every comment, or with --open the Queue: those waiting for an agent, top first
   tabula comment add --region X,Y,W,H --text <message> [--page P] [--as NAME]
   tabula comment reply <id> --text <message> [--as NAME]
   tabula watch [--once]                        one JSON line per comment or reply the user writes
@@ -363,12 +363,7 @@ async function main(argv: string[]): Promise<void> {
     for (const key of ["x", "y", "w", "h"]) need(fields[key as keyof typeof fields], `--${key}`, `tabula control add ${id} --var <name> --x 0 --y 0 --w 420 --h 64`);
     return print(await call(board, "POST", `/api/pages/${page}/cards`, { id, ...fields }));
   }
-  if (verb === "comments") {
-    const all = (await call(board, "GET", "/api/comments")) as { status: string }[];
-    const shown = [];
-    for (const comment of all) if (!values.open || comment.status === "open") shown.push(comment);
-    return print(shown);
-  }
+  if (verb === "comments") return print(await call(board, "GET", values.open ? "/api/queue" : "/api/comments"));
   if (verb === "comment") {
     const author = values.as ?? "agent";
     if (sub === "add") {
