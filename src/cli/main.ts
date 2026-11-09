@@ -1,0 +1,358 @@
+/**
+ * The `tabula` command. Every verb that changes a board goes through the board's running server, so the browser
+ * sees the change at once and two writers never race on the files.
+ */
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { fileURLToPath } from "node:url";
+import { Refused } from "../core/board.js";
+import { BoardServer } from "../server/server.js";
+import { BoardStore, writeAtomic } from "../server/store.js";
+import { openOnDevice } from "./vscode.js";
+
+const HELP = `tabula: a canvas of live cards driven by page variables
+
+  tabula new <dir> --title <title>             make an empty board
+  tabula serve [dir] [--port N] [--open]       start the board's server in the background
+  tabula open [dir]                            open the running board on your device through VS Code
+  tabula stop [dir]                            stop the board's server
+  tabula show                                  the board as JSON: pages, variables, cards and their state
+
+  tabula page add <id> --title <title>
+  tabula page set <id> --title <title>
+  tabula var add <name> --number MIN,MAX[,STEP] --value V [--page P]
+  tabula var add <name> --choice A,B,C --value V [--page P]
+  tabula var set <name> <value> [--page P]
+  tabula card add <id> --script <file.py> --x X --y Y --w W --h H [--title T] [--depends a,b] [--bind c] [--timeout S] [--page P]
+  tabula card set <id> [any card add option] [--page P]
+  tabula text add <id> --text <words> --x X --y Y --w W --h H [--page P]   a text block
+  tabula text set <id> --text <words> [--page P]
+  tabula card rm <id> [--page P]                text blocks too
+  tabula card run <id> [--page P]              run again, ignoring the cache
+
+  tabula comments [--open]                     every comment (or only those waiting for an agent)
+  tabula comment add --region X,Y,W,H --text <message> [--page P] [--as NAME]
+  tabula comment reply <id> --text <message> [--as NAME]
+  tabula watch [--once]                        one JSON line per comment or reply the user writes
+
+The board is --board <dir>, else $TABULA_BOARD, else the nearest folder above the working directory holding board.json.
+A card script reads {"variables", "page", "card", "out_dir", "board_dir"} on stdin, writes files into out_dir and prints
+one last stdout line: {"image": "<file>"}, {"html": "<file>"} or {"table": {"columns": [...], "rows": [[...]]}}.
+`;
+
+const OPTIONS = {
+  board: { type: "string" },
+  title: { type: "string" },
+  port: { type: "string" },
+  open: { type: "boolean" },
+  foreground: { type: "boolean" },
+  page: { type: "string" },
+  number: { type: "string" },
+  choice: { type: "string" },
+  value: { type: "string" },
+  script: { type: "string" },
+  x: { type: "string" },
+  y: { type: "string" },
+  w: { type: "string" },
+  h: { type: "string" },
+  depends: { type: "string" },
+  bind: { type: "string" },
+  timeout: { type: "string" },
+  region: { type: "string" },
+  text: { type: "string" },
+  as: { type: "string" },
+  once: { type: "boolean" },
+  help: { type: "boolean" },
+} as const;
+
+type Values = ReturnType<typeof parse>["values"];
+
+/** `--x -90` reads as two flags to parseArgs; a negative number after a numeric option is that option's value. */
+function joinNegatives(args: string[]): string[] {
+  const joined: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const next = args[i + 1];
+    if (["--x", "--y", "--w", "--h", "--region"].includes(args[i]!) && next !== undefined && /^-\d/.test(next)) {
+      joined.push(`${args[i]}=${next}`);
+      i += 1;
+    } else joined.push(args[i]!);
+  }
+  return joined;
+}
+
+function parse(args: string[]) {
+  return parseArgs({ args: joinNegatives(args), options: OPTIONS, allowPositionals: true, strict: true });
+}
+
+function findBoard(values: Values, given?: string): string {
+  if (given) return resolve(given);
+  if (values.board) return resolve(values.board);
+  if (process.env.TABULA_BOARD) return resolve(process.env.TABULA_BOARD);
+  let dir = process.cwd();
+  while (true) {
+    if (existsSync(join(dir, "board.json"))) return dir;
+    const up = dirname(dir);
+    if (up === dir) throw new Refused("no board here: no board.json in this folder or above it", "tabula new <dir> --title <title>, or pass --board <dir>");
+    dir = up;
+  }
+}
+
+function serverFile(board: string): string {
+  return join(board, ".tabula", "server.json");
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function runningBase(board: string): Promise<string | null> {
+  if (!existsSync(serverFile(board))) return null;
+  const { port, pid } = JSON.parse(readFileSync(serverFile(board), "utf8")) as { port: number; pid: number };
+  if (!alive(pid)) return null;
+  const base = `http://127.0.0.1:${port}`;
+  const res = await fetch(`${base}/api/board`, { signal: AbortSignal.timeout(5000) }).catch(() => null);
+  return res?.ok ? base : null;
+}
+
+async function base(board: string): Promise<string> {
+  const found = await runningBase(board);
+  if (!found) throw new Refused(`no tabula server is running for ${board}`, `tabula serve ${board}`);
+  return found;
+}
+
+async function call(board: string, method: string, path: string, body?: unknown): Promise<unknown> {
+  const res = await fetch(`${await base(board)}${path}`, {
+    method,
+    headers: { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const answer = (await res.json()) as { error?: string; fix?: string };
+  if (!res.ok) throw new Refused(answer.error ?? `HTTP ${res.status}`, answer.fix ?? "tabula --help");
+  return answer;
+}
+
+function need<T>(value: T | undefined, what: string, fix: string): T {
+  if (value === undefined) throw new Refused(`${what} is missing`, fix);
+  return value;
+}
+
+function numberOf(raw: string | undefined, name: string): number | undefined {
+  if (raw === undefined) return undefined;
+  const value = Number(raw);
+  if (!Number.isFinite(value)) throw new Refused(`--${name} must be a number; got ${raw}`, `--${name} 0`);
+  return value;
+}
+
+function listOf(raw: string | undefined): string[] | undefined {
+  if (raw === undefined) return undefined;
+  const items: string[] = [];
+  for (const item of raw.split(",")) if (item.trim()) items.push(item.trim());
+  return items;
+}
+
+async function pageOf(board: string, values: Values): Promise<string> {
+  if (values.page) return values.page;
+  const view = (await call(board, "GET", "/api/board")) as { pages: { id: string }[] };
+  if (view.pages.length === 1) return view.pages[0]!.id;
+  throw new Refused(`the board has ${view.pages.length} pages; say which`, `--page <one of ${view.pages.map((p) => p.id).join(", ") || "none: tabula page add <id> --title <title>"}>`);
+}
+
+function cardFields(values: Values): Record<string, unknown> {
+  const fields: Record<string, unknown> = {};
+  for (const key of ["x", "y", "w", "h", "timeout"] as const) {
+    const value = numberOf(values[key], key);
+    if (value !== undefined) fields[key] = value;
+  }
+  if (values.title !== undefined) fields.title = values.title;
+  const depends = listOf(values.depends);
+  if (depends) fields.depends = depends;
+  const bind = listOf(values.bind);
+  if (bind) fields.bind = bind;
+  if (values.script !== undefined) {
+    if (!existsSync(values.script)) throw new Refused(`no script file ${values.script}`, "--script <path to an existing .py file>");
+    fields.script = readFileSync(values.script, "utf8");
+  }
+  return fields;
+}
+
+function print(value: unknown): void {
+  process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
+}
+
+async function serve(board: string, values: Values): Promise<void> {
+  if (values.foreground) {
+    const server = new BoardServer(board);
+    const port = await server.listen(numberOf(values.port, "port") ?? 0);
+    mkdirSync(join(board, ".tabula"), { recursive: true });
+    writeAtomic(serverFile(board), `${JSON.stringify({ port, pid: process.pid, started: new Date().toISOString() })}\n`);
+    process.stdout.write(`tabula serving ${board} on http://127.0.0.1:${port}/\n`);
+    process.on("SIGTERM", () => void server.close().finally(() => process.exit(0)));
+    return;
+  }
+  new BoardStore(board);
+  let found = await runningBase(board);
+  if (found) process.stdout.write(`already serving ${board} on ${found}/\n`);
+  else {
+    mkdirSync(join(board, ".tabula"), { recursive: true });
+    const log = openSync(join(board, ".tabula", "server.log"), "a");
+    const main = fileURLToPath(import.meta.url);
+    const args = [main, "serve", board, "--foreground", ...(values.port ? ["--port", values.port] : [])];
+    const child = spawn(process.execPath, args, { detached: true, stdio: ["ignore", log, log] });
+    child.unref();
+    for (let i = 0; i < 100 && !found; i++) {
+      await new Promise((r) => setTimeout(r, 200));
+      if (!alive(child.pid!)) break;
+      found = await runningBase(board);
+    }
+    if (!found) throw new Refused(`the server did not start; its log is ${join(board, ".tabula", "server.log")}`, `tabula serve ${board} --foreground  # to see the error`);
+    process.stdout.write(`tabula serving ${board} on ${found}/ (pid ${child.pid}, log ${join(board, ".tabula", "server.log")})\n`);
+  }
+  if (values.open) await openOnDevice(found);
+}
+
+async function stop(board: string): Promise<void> {
+  if (!existsSync(serverFile(board))) throw new Refused(`no server record for ${board}`, `tabula serve ${board}`);
+  const { pid } = JSON.parse(readFileSync(serverFile(board), "utf8")) as { pid: number };
+  if (!alive(pid)) {
+    process.stdout.write(`the server (pid ${pid}) had already stopped\n`);
+    return;
+  }
+  process.kill(pid, "SIGTERM");
+  for (let i = 0; i < 150 && alive(pid); i++) await new Promise((r) => setTimeout(r, 100));
+  if (alive(pid)) throw new Refused(`pid ${pid} is still running after SIGTERM`, `kill -9 ${pid}`);
+  process.stdout.write(`stopped the server (pid ${pid})\n`);
+}
+
+async function watch(board: string, once: boolean): Promise<void> {
+  const res = await fetch(`${await base(board)}/api/events`);
+  if (!res.body) throw new Refused("the server sent no event stream", `tabula serve ${board}`);
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for await (const chunk of res.body) {
+    buffer += decoder.decode(chunk as Uint8Array, { stream: true });
+    let end = buffer.indexOf("\n\n");
+    while (end >= 0) {
+      const frame = buffer.slice(0, end);
+      buffer = buffer.slice(end + 2);
+      end = buffer.indexOf("\n\n");
+      if (!frame.startsWith("data: ")) continue;
+      const event = JSON.parse(frame.slice(6)) as { type: string; comment?: { id: string; page: string; cards: string[]; region: number[]; status: string }; message?: { author: string; text: string; shot?: string } | null };
+      if (event.type !== "comment" || !event.comment || !event.message || event.message.author !== "user") continue;
+      const comment = event.comment;
+      const shot = event.message.shot ? join(board, ".tabula", "comments", comment.id, event.message.shot) : null;
+      process.stdout.write(`${JSON.stringify({ comment: comment.id, page: comment.page, cards: comment.cards, region: comment.region, text: event.message.text, shot, reply: `tabula comment reply ${comment.id} --text "<answer>"` })}\n`);
+      if (once) process.exit(0);
+    }
+  }
+}
+
+async function main(argv: string[]): Promise<void> {
+  const { values, positionals } = parse(argv);
+  const [verb, sub, ...rest] = positionals;
+  if (!verb || values.help) {
+    process.stdout.write(HELP);
+    return;
+  }
+  if (verb === "new") {
+    const dir = resolve(need(sub, "the board folder", "tabula new <dir> --title <title>"));
+    BoardStore.create(dir, need(values.title, "--title", `tabula new ${dir} --title <title>`));
+    process.stdout.write(`made board ${dir}; next: tabula serve ${dir}\n`);
+    return;
+  }
+  if (verb === "serve") return serve(findBoard(values, sub), values);
+  if (verb === "stop") return stop(findBoard(values, sub));
+  const board = findBoard(values, verb === "open" ? sub : undefined);
+  if (verb === "open") {
+    process.exitCode = (await openOnDevice(await base(board))) ? 0 : 1;
+    return;
+  }
+  if (verb === "show") return print(await call(board, "GET", "/api/board"));
+  if (verb === "watch") return watch(board, !!values.once);
+  if (verb === "page") {
+    const id = need(rest[0], "the page id", `tabula page ${sub ?? "add"} <id> --title <title>`);
+    const title = need(values.title, "--title", `tabula page ${sub} ${id} --title <title>`);
+    if (sub === "add") return print(await call(board, "POST", "/api/pages", { id, title }));
+    if (sub === "set") return print(await call(board, "PATCH", `/api/pages/${id}`, { title }));
+  }
+  if (verb === "var") {
+    const name = need(rest[0], "the variable name", `tabula var ${sub ?? "add"} <name> ...`);
+    const page = await pageOf(board, values);
+    if (sub === "add") {
+      const value = need(values.value, "--value", `tabula var add ${name} ... --value <start>`);
+      let variable: Record<string, unknown>;
+      if (values.number) {
+        const parts = values.number.split(",");
+        if (parts.length < 2) throw new Refused("--number is MIN,MAX or MIN,MAX,STEP", `tabula var add ${name} --number 0,20,1 --value 0`);
+        variable = { type: "number", min: numberOf(parts[0], "number"), max: numberOf(parts[1], "number"), value: numberOf(value, "value") };
+        if (parts[2]) variable.step = numberOf(parts[2], "number");
+      } else if (values.choice) variable = { type: "choice", options: listOf(values.choice), value };
+      else throw new Refused("a variable is --number MIN,MAX[,STEP] or --choice A,B,C", `tabula var add ${name} --number 0,20 --value 0`);
+      return print(await call(board, "POST", `/api/pages/${page}/variables`, { name, variable }));
+    }
+    if (sub === "set") {
+      const raw = need(rest[1], "the value", `tabula var set ${name} <value>`);
+      const number = Number(raw);
+      return print(await call(board, "PUT", `/api/pages/${page}/variables/${name}`, { value: raw.trim() !== "" && Number.isFinite(number) ? number : raw, from: "cli" }));
+    }
+  }
+  if (verb === "card") {
+    const id = need(rest[0], "the card id", `tabula card ${sub ?? "add"} <id> ...`);
+    const page = await pageOf(board, values);
+    if (sub === "add") {
+      const fields = cardFields(values);
+      for (const key of ["script", "x", "y", "w", "h"]) need(fields[key], `--${key}`, `tabula card add ${id} --script <file.py> --x 0 --y 0 --w 400 --h 300`);
+      return print(await call(board, "POST", `/api/pages/${page}/cards`, { id, ...fields }));
+    }
+    if (sub === "set") return print(await call(board, "PATCH", `/api/pages/${page}/cards/${id}`, { ...cardFields(values), from: "cli" }));
+    if (sub === "rm") return print(await call(board, "DELETE", `/api/pages/${page}/cards/${id}`));
+    if (sub === "run") return print(await call(board, "POST", `/api/pages/${page}/cards/${id}/run`, {}));
+  }
+  if (verb === "text") {
+    const id = need(rest[0], "the text block id", `tabula text ${sub ?? "add"} <id> --text <words>`);
+    const page = await pageOf(board, values);
+    const words = need(values.text, "--text", `tabula text ${sub} ${id} --text "<words>"`);
+    const fields = { ...cardFields({ ...values, text: undefined, script: undefined }), text: words };
+    if (sub === "add") {
+      for (const key of ["x", "y", "w", "h"]) need(fields[key as keyof typeof fields], `--${key}`, `tabula text add ${id} --text "<words>" --x 0 --y 0 --w 240 --h 80`);
+      return print(await call(board, "POST", `/api/pages/${page}/cards`, { id, ...fields }));
+    }
+    if (sub === "set") return print(await call(board, "PATCH", `/api/pages/${page}/cards/${id}`, { ...fields, from: "cli" }));
+  }
+  if (verb === "comments") {
+    const all = (await call(board, "GET", "/api/comments")) as { status: string }[];
+    const shown = [];
+    for (const comment of all) if (!values.open || comment.status === "open") shown.push(comment);
+    return print(shown);
+  }
+  if (verb === "comment") {
+    const author = values.as ?? "agent";
+    if (sub === "add") {
+      const region = listOf(need(values.region, "--region", "--region X,Y,W,H"))!;
+      const numbers = [];
+      for (const part of region) numbers.push(numberOf(part, "region"));
+      return print(await call(board, "POST", "/api/comments", { page: await pageOf(board, values), region: numbers, text: need(values.text, "--text", '--text "<message>"'), author }));
+    }
+    const id = need(rest[0], "the comment id", "tabula comments  # lists ids");
+    if (sub === "reply") return print(await call(board, "POST", `/api/comments/${id}/messages`, { text: need(values.text, "--text", '--text "<message>"'), author }));
+  }
+  throw new Refused(`unknown command: tabula ${positionals.join(" ")}`, "tabula --help");
+}
+
+main(process.argv.slice(2)).catch((error: unknown) => {
+  if (error instanceof Refused) {
+    process.stderr.write(`tabula: ${error.message}\nFix: ${error.fix}\n`);
+    process.exit(2);
+  }
+  if (error instanceof TypeError && (error as { code?: string }).code?.startsWith("ERR_PARSE_ARGS")) {
+    process.stderr.write(`tabula: ${error.message}\nFix: tabula --help\n`);
+    process.exit(2);
+  }
+  throw error;
+});

@@ -1,0 +1,129 @@
+/**
+ * Comments on disk, one folder each under `.tabula/comments/<id>/`: `comment.json` and the region screenshots taken
+ * as messages arrive. Screenshots need Playwright; without it a comment is kept without them and the reason is said once.
+ */
+import { existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { coveredCards, Refused, type Region } from "../core/board.js";
+import { commentId, statusAfter, USER, type BoardComment } from "../core/comments.js";
+import type { BoardStore } from "./store.js";
+import { writeAtomic } from "./store.js";
+
+type Browser = import("playwright").Browser;
+
+export class CommentStore {
+  private comments = new Map<string, BoardComment>();
+  private browser: Promise<Browser | null> | null = null;
+
+  constructor(
+    private readonly store: BoardStore,
+    private readonly base: () => string,
+  ) {
+    const dir = this.dir();
+    if (!existsSync(dir)) return;
+    for (const name of readdirSync(dir).sort()) {
+      const path = join(dir, name, "comment.json");
+      if (existsSync(path)) this.comments.set(name, JSON.parse(readFileSync(path, "utf8")) as BoardComment);
+    }
+  }
+
+  dir(id?: string): string {
+    const root = join(this.store.root, ".tabula", "comments");
+    return id ? join(root, id) : root;
+  }
+
+  list(): BoardComment[] {
+    return [...this.comments.values()];
+  }
+
+  get(id: string): BoardComment {
+    const comment = this.comments.get(id);
+    if (!comment) throw new Refused(`no comment ${id}`, "tabula comments  # every comment with its id");
+    return comment;
+  }
+
+  private save(comment: BoardComment): void {
+    mkdirSync(this.dir(comment.id), { recursive: true });
+    writeAtomic(join(this.dir(comment.id), "comment.json"), `${JSON.stringify(comment, null, 2)}\n`);
+    this.comments.set(comment.id, comment);
+  }
+
+  async add(page: string, region: Region, text: string, author = USER): Promise<BoardComment> {
+    this.store.page(page);
+    if (!text.trim()) throw new Refused("a comment needs a message", 'tabula comment add --page <page> --region x,y,w,h --text "<message>"');
+    if (region.length !== 4 || region.some((v) => !Number.isFinite(v)) || region[2] <= 0 || region[3] <= 0)
+      throw new Refused(`a region is x,y,w,h with positive w and h; got ${region.join(",")}`, "--region 0,0,400,300");
+    const now = new Date().toISOString();
+    const comment: BoardComment = {
+      id: commentId(new Date(), Math.random()),
+      page,
+      region,
+      cards: coveredCards(region, this.store.cardsOf(page)),
+      thread: [{ author, at: now, text }],
+      status: statusAfter(author),
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.save(comment);
+    comment.thread[0]!.shot = (await this.shoot(comment, "shot-0.png")) ?? undefined;
+    this.save(comment);
+    return comment;
+  }
+
+  async reply(id: string, text: string, author: string): Promise<BoardComment> {
+    const comment = this.get(id);
+    if (!text.trim()) throw new Refused("a reply needs a message", `tabula comment reply ${id} --text "<message>"`);
+    if (comment.status === "resolved" && author !== USER) throw new Refused(`comment ${id} is resolved; only the user reopens it`, "tabula comments --open");
+    const shot = author === USER ? await this.shoot(comment, `shot-${comment.thread.length}.png`) : null;
+    comment.thread.push({ author, at: new Date().toISOString(), text, ...(shot ? { shot } : {}) });
+    comment.status = statusAfter(author);
+    comment.updatedAt = new Date().toISOString();
+    this.save(comment);
+    return comment;
+  }
+
+  resolve(id: string, author: string): BoardComment {
+    if (author !== USER) throw new Refused("only the user resolves a comment; an agent's reply marks it answered", `tabula comment reply ${id} --text "<what was done>"`);
+    const comment = this.get(id);
+    comment.status = "resolved";
+    comment.updatedAt = new Date().toISOString();
+    this.save(comment);
+    return comment;
+  }
+
+  private async launch(): Promise<Browser | null> {
+    try {
+      const { chromium } = await import("playwright");
+      return await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
+    } catch (error) {
+      process.stderr.write(`comment screenshots need Playwright and its Chromium (bunx playwright install chromium): ${(error as Error).message.split("\n")[0]}\n`);
+      return null;
+    }
+  }
+
+  /** The region as the board shows it now, rendered by the board's own page in shot mode. */
+  private async shoot(comment: BoardComment, name: string): Promise<string | null> {
+    this.browser ??= this.launch();
+    const browser = await this.browser;
+    if (!browser) return null;
+    const [x, y, w, h] = comment.region;
+    const scale = Math.min(2, 1600 / w, 1200 / h);
+    const page = await browser.newPage({ viewport: { width: Math.ceil(w * scale), height: Math.ceil(h * scale) } });
+    try {
+      await page.goto(`${this.base()}/?shot=${encodeURIComponent(comment.page)}&region=${x},${y},${w},${h}`, { waitUntil: "load" });
+      await page.waitForFunction(() => (window as unknown as { __TABULA_READY__?: boolean }).__TABULA_READY__ === true, null, { timeout: 30_000 });
+      await page.screenshot({ path: join(this.dir(comment.id), name) });
+      return name;
+    } catch (error) {
+      process.stderr.write(`no screenshot for comment ${comment.id}: ${(error as Error).message.split("\n")[0]}\n`);
+      return null;
+    } finally {
+      await page.close();
+    }
+  }
+
+  async close(): Promise<void> {
+    const browser = await this.browser;
+    await browser?.close();
+  }
+}

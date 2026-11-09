@@ -1,0 +1,20 @@
+{
+  "name": "tabula",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "bin": { "tabula": "bin/tabula" },
+  "scripts": {
+    "build:web": "cd web && bunx vite build",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.0",
+    "playwright": "1.62.1",
+    "typescript": "^5.9.3"
+  }
+}

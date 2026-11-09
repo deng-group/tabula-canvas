@@ -1,0 +1,142 @@
+/**
+ * The tools: Select (V) picks and drags cards, Hand (H) pans, Text (T) places a text block where you click,
+ * Comment (C) draws a comment box, Delete (Delete or Backspace) removes the selected cards from the board.
+ */
+import { Hand, Maximize, MessageSquare, Minus, MousePointer2, Plus, Trash2, Type, type LucideIcon } from "lucide-react";
+import { useEffect } from "react";
+import { useEditor, useValue, type Editor } from "tldraw";
+import { CARD, type CardShape } from "./CardShape";
+import { addTextCard, board, deleteCard, tool, type Tool } from "./model";
+
+const TOOLS: { tool: Tool; label: string; key: string; icon: LucideIcon }[] = [
+  { tool: "select", label: "Select", key: "v", icon: MousePointer2 },
+  { tool: "hand", label: "Hand", key: "h", icon: Hand },
+  { tool: "text", label: "Text", key: "t", icon: Type },
+  { tool: "comment", label: "Comment", key: "c", icon: MessageSquare },
+];
+
+const ZOOM_MS = 160;
+
+const typing = () => {
+  const active = document.activeElement;
+  return !!active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.tagName === "SELECT" || (active as HTMLElement).isContentEditable);
+};
+
+/** Fit every card on the page, but never past 100%: a few small cards should not fill the screen at 400%. */
+export function fitCards(editor: Editor, animate = true): void {
+  const bounds = editor.getCurrentPageBounds();
+  if (!bounds) return;
+  const viewport = editor.getViewportScreenBounds();
+  const zoom = Math.min(1, (viewport.w - 160) / bounds.w, (viewport.h - 160) / bounds.h);
+  editor.setCamera({ x: viewport.w / 2 / zoom - bounds.midX, y: viewport.h / 2 / zoom - bounds.midY, z: zoom }, animate ? { animation: { duration: ZOOM_MS } } : { immediate: true });
+}
+
+export function choose(editor: Editor, next: Tool): void {
+  tool.set(next);
+  editor.setCurrentTool(next === "hand" ? "hand" : "select");
+}
+
+function selectedCards(editor: Editor): CardShape[] {
+  const cards: CardShape[] = [];
+  for (const shape of editor.getSelectedShapes()) if (shape.type === CARD) cards.push(shape as CardShape);
+  return cards;
+}
+
+function removeSelected(editor: Editor): void {
+  const cards = selectedCards(editor);
+  if (!cards.length) return;
+  editor.selectNone();
+  for (const card of cards) void deleteCard(card.props.page, card.props.card);
+}
+
+export function Toolbar({ editor }: { editor: Editor }) {
+  const current = useValue(tool);
+  const selected = useValue("selected", () => selectedCards(editor).length, [editor]);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (typing() || editor.getEditingShapeId()) return;
+      const command = event.metaKey || event.ctrlKey;
+      if (command && (event.key === "=" || event.key === "+")) return (event.preventDefault(), void editor.zoomIn(undefined, { animation: { duration: ZOOM_MS } }));
+      if (command && event.key === "-") return (event.preventDefault(), void editor.zoomOut(undefined, { animation: { duration: ZOOM_MS } }));
+      if (command && event.key === "0") return (event.preventDefault(), void editor.resetZoom(undefined, { animation: { duration: ZOOM_MS } }));
+      if (event.shiftKey && (event.key === "!" || event.code === "Digit1")) return (event.preventDefault(), fitCards(editor));
+      if (command || event.altKey) return;
+      if (event.key === "Delete" || event.key === "Backspace") {
+        event.preventDefault();
+        removeSelected(editor);
+        return;
+      }
+      if (event.key === "Escape") return choose(editor, "select");
+      for (const entry of TOOLS) if (event.key.toLowerCase() === entry.key) choose(editor, entry.tool);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [editor]);
+  return (
+    <div className="toolbar pane" role="toolbar" aria-label="Tools">
+      {TOOLS.map((entry) => (
+        <button
+          key={entry.tool}
+          className="icon-button"
+          aria-pressed={current === entry.tool}
+          aria-label={entry.label}
+          onClick={() => choose(editor, entry.tool)}
+          data-tip={`${entry.label}  ${entry.key.toUpperCase()}`}
+        >
+          <entry.icon size={16} strokeWidth={1.75} />
+        </button>
+      ))}
+      <span className="rule" />
+      <button className="icon-button danger" disabled={!selected} aria-label="Delete" onClick={() => removeSelected(editor)} data-tip="Delete  ⌫">
+        <Trash2 size={16} strokeWidth={1.75} />
+      </button>
+    </div>
+  );
+}
+
+/** Zoom out, the zoom level (press for 100%), zoom in, and fit every card on the page. Pinch and Cmd/Ctrl +/- do the same. */
+export function ZoomControls({ editor }: { editor: Editor }) {
+  const zoom = useValue("zoom", () => editor.getZoomLevel(), [editor]);
+  const move = { animation: { duration: ZOOM_MS } };
+  return (
+    <div className="zoom pane" role="group" aria-label="Zoom">
+      <button className="icon-button" aria-label="Zoom out" data-tip="Zoom out  ⌘−" onClick={() => editor.zoomOut(undefined, move)}>
+        <Minus size={16} strokeWidth={1.75} />
+      </button>
+      <button className="zoom-level" aria-label="Reset zoom to 100%" data-tip="Actual size  ⌘0" onClick={() => editor.resetZoom(undefined, move)}>
+        {Math.round(zoom * 100)}%
+      </button>
+      <button className="icon-button" aria-label="Zoom in" data-tip="Zoom in  ⌘+" onClick={() => editor.zoomIn(undefined, move)}>
+        <Plus size={16} strokeWidth={1.75} />
+      </button>
+      <button className="icon-button" aria-label="Fit all cards" data-tip="Fit  ⇧1" onClick={() => fitCards(editor)}>
+        <Maximize size={15} strokeWidth={1.75} />
+      </button>
+    </div>
+  );
+}
+
+/** While the Text tool is on, a click on the canvas places a new text block there and opens it for typing. */
+export function TextPlacer() {
+  const editor = useEditor();
+  const active = useValue("placing text", () => tool.get() === "text", []);
+  if (!active) return null;
+  const place = async (event: React.PointerEvent) => {
+    event.stopPropagation();
+    const at = editor.screenToPage({ x: event.clientX, y: event.clientY });
+    const page = editor.getCurrentPageId().slice("page:".length);
+    const taken = new Set(board.get()?.pages.find((p) => p.id === page)?.cards.map((c) => c.id) ?? []);
+    let n = 1;
+    while (taken.has(`text-${n}`)) n += 1;
+    const id = `text-${n}`;
+    choose(editor, "select");
+    await addTextCard(page, id, Math.round(at.x), Math.round(at.y), "");
+    const shapeId = `shape:${page}__${id}` as never;
+    for (let i = 0; i < 50 && !editor.getShape(shapeId); i++) await new Promise((r) => setTimeout(r, 50));
+    if (editor.getShape(shapeId)) {
+      editor.select(shapeId);
+      editor.setEditingShape(shapeId);
+    }
+  };
+  return <div className="comment-capture text-capture" onPointerDown={(event) => void place(event)} />;
+}

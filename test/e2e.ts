@@ -1,0 +1,170 @@
+/**
+ * The end-to-end check: a fresh board in a temporary folder, built only through the CLI, then driven in headless
+ * Chromium. Run with `bun test/e2e.ts`; it prints one line per check and exits 1 on any failure.
+ */
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+
+const TABULA = fileURLToPath(new URL("../bin/tabula", import.meta.url));
+const PYTHON = process.env.TABULA_PYTHON ?? "python3";
+const dir = mkdtempSync(join(tmpdir(), "tabula-e2e-"));
+const board = join(dir, "board");
+let failures = 0;
+
+function check(name: string, ok: boolean, detail = ""): void {
+  if (!ok) failures += 1;
+  process.stdout.write(`${ok ? "pass" : "FAIL"}  ${name}${detail ? `  (${detail})` : ""}\n`);
+}
+
+function tabula(...args: string[]): string {
+  const run = spawnSync(TABULA, [...args, "--board", board], { encoding: "utf8", env: { ...process.env, TABULA_PYTHON: PYTHON } });
+  if (run.status !== 0) throw new Error(`tabula ${args.join(" ")} failed: ${run.stderr}`);
+  return run.stdout;
+}
+
+writeFileSync(
+  join(dir, "table.py"),
+  `import json, sys\nv = json.load(sys.stdin)["variables"]["n"]\nprint(json.dumps({"table": {"columns": ["n", "square"], "rows": [[v, v * v]]}}))\n`,
+);
+writeFileSync(
+  join(dir, "svg.py"),
+  `import json, os, sys\nr = json.load(sys.stdin)\nv = r["variables"]["n"]\nopen(os.path.join(r["out_dir"], "dot.svg"), "w").write(f'<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><circle cx="{10 + v * 9}" cy="50" r="8"/></svg>')\nprint(json.dumps({"image": "dot.svg"}))\n`,
+);
+writeFileSync(
+  join(dir, "live.py"),
+  `import json, os, sys\nr = json.load(sys.stdin)\nopen(os.path.join(r["out_dir"], "live.html"), "w").write('<body><b id="v">none</b><script>addEventListener("message", e => { if (e.data && e.data.board === "variables") document.getElementById("v").textContent = e.data.values.n })</script></body>')\nprint(json.dumps({"html": "live.html"}))\n`,
+);
+writeFileSync(join(dir, "broken.py"), `import sys\nsys.exit("this card is broken on purpose")\n`);
+
+const runStatus = spawnSync(TABULA, ["new", board, "--title", "E2E"], { encoding: "utf8" });
+check("tabula new makes a board", runStatus.status === 0, runStatus.stderr);
+tabula("serve");
+const port = (JSON.parse(readFileSync(join(board, ".tabula", "server.json"), "utf8")) as { port: number; pid: number }).port;
+const base = `http://127.0.0.1:${port}`;
+tabula("page", "add", "main", "--title", "Main");
+tabula("var", "add", "n", "--number", "0,20,1", "--value", "0");
+tabula("card", "add", "table", "--script", join(dir, "table.py"), "--x", "0", "--y", "0", "--w", "300", "--h", "140", "--depends", "n");
+tabula("card", "add", "dot", "--script", join(dir, "svg.py"), "--x", "340", "--y", "0", "--w", "260", "--h", "160", "--depends", "n");
+tabula("card", "add", "live", "--script", join(dir, "live.py"), "--x", "0", "--y", "200", "--w", "300", "--h", "120", "--bind", "n");
+tabula("card", "add", "broken", "--script", join(dir, "broken.py"), "--x", "340", "--y", "200", "--w", "260", "--h", "120");
+
+const refused = spawnSync(TABULA, ["var", "set", "n", "99", "--board", board], { encoding: "utf8" });
+check("an out-of-range value is refused by name", refused.status === 2 && refused.stderr.includes("runs from 0 to 20"), refused.stderr.trim());
+
+const watcher = spawn(TABULA, ["watch", "--once", "--board", board], { stdio: ["ignore", "pipe", "pipe"] });
+let watched = "";
+watcher.stdout.on("data", (chunk: Buffer) => (watched += chunk.toString()));
+
+const browser = await chromium.launch();
+const page = await browser.newPage({ viewport: { width: 1400, height: 800 } });
+const errors: string[] = [];
+page.on("pageerror", (error) => errors.push(String(error)));
+try {
+  await page.goto(`${base}/`);
+  await page.locator(".card-table td").first().waitFor({ timeout: 20_000 });
+  check("cards render their outputs", (await page.locator(".card-table td").first().textContent()) === "0");
+  await page.locator(".card-error").waitFor({ timeout: 20_000 });
+  check("a failing card shows its error", ((await page.locator(".card-error").textContent()) ?? "").includes("broken on purpose"));
+
+  const dotBefore = await page.locator(".card-image").getAttribute("src");
+  const slider = page.locator("input[type=range]");
+  await slider.focus();
+  for (let i = 0; i < 7; i++) await page.keyboard.press("ArrowRight");
+  await page.waitForFunction(() => document.querySelector(".card-table td")?.textContent === "7", null, { timeout: 20_000 });
+  check("a depends card reruns when the slider moves", true);
+  await page.waitForFunction((before) => document.querySelector(".card-image")?.getAttribute("src") !== before, dotBefore, { timeout: 20_000 });
+  check("an image card shows its new output", true);
+  const live = await page.frameLocator("iframe.card-frame").locator("#v").textContent();
+  check("a bind card receives the value without a rerun", live === "7", `got ${live}`);
+
+  const title = page.locator(".card-title", { hasText: "table" });
+  const box = (await title.boundingBox())!;
+  await page.mouse.move(box.x + 40, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 140, box.y + box.height / 2 + 60, { steps: 10 });
+  await page.mouse.up();
+  await page.waitForTimeout(1200);
+  const moved = JSON.parse(readFileSync(join(board, "pages", "main", "cards", "table", "card.json"), "utf8")) as { x: number; y: number };
+  check("dragging a card writes its position to card.json", moved.x > 20 && moved.y > 20, `x ${moved.x}, y ${moved.y}`);
+
+  const camera = () => page.evaluate(() => (window as unknown as { __TABULA_EDITOR__: { getCamera(): { x: number; y: number; z: number } } }).__TABULA_EDITOR__.getCamera());
+  const zoomBefore = (await camera()).z;
+  await page.getByRole("button", { name: "Zoom in" }).click();
+  await page.waitForTimeout(400);
+  check("the zoom-in button zooms", (await camera()).z > zoomBefore, `${zoomBefore} -> ${(await camera()).z}`);
+  const imageBox = (await page.locator(".card-image").boundingBox())!;
+  await page.mouse.move(imageBox.x + imageBox.width / 2, imageBox.y + imageBox.height / 2);
+  const panBefore = await camera();
+  await page.mouse.wheel(0, 120);
+  await page.waitForTimeout(300);
+  const panAfter = await camera();
+  check("a two-finger scroll over a card pans the canvas", panAfter.y !== panBefore.y && panAfter.z === panBefore.z, `y ${panBefore.y} -> ${panAfter.y}`);
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -60);
+  await page.keyboard.up("Control");
+  await page.waitForTimeout(300);
+  check("a pinch (ctrl + wheel) zooms the canvas", (await camera()).z > panAfter.z, `${panAfter.z} -> ${(await camera()).z}`);
+  await page.getByRole("button", { name: "Fit all cards" }).click();
+  await page.waitForTimeout(400);
+
+  await page.keyboard.press("t");
+  const free = (await page.locator(".text-capture").boundingBox())!;
+  const empty = await page.evaluate(() => (window as unknown as { __TABULA_EDITOR__: { pageToScreen(p: { x: number; y: number }): { x: number; y: number } } }).__TABULA_EDITOR__.pageToScreen({ x: 640, y: 40 }));
+  await page.mouse.click(empty.x, empty.y);
+  await page.waitForFunction(() => document.activeElement?.classList.contains("text-edit"), null, { timeout: 10_000 });
+  await page.keyboard.type("Notes on the band");
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(800);
+  const textCard = JSON.parse(readFileSync(join(board, "pages", "main", "cards", "text-1", "card.json"), "utf8")) as { text?: string };
+  check("the Text tool places a block and typing saves it", textCard.text === "Notes on the band", JSON.stringify(textCard.text));
+  const words = (await page.locator(".text-words", { hasText: "Notes on the band" }).boundingBox())!;
+  await page.mouse.dblclick(words.x + 30, words.y + 12);
+  await page.waitForFunction(() => document.activeElement?.classList.contains("text-edit"), null, { timeout: 10_000 });
+  await page.keyboard.press("End");
+  await page.keyboard.type(", image 7");
+  await page.mouse.click(free.x + free.width / 2, free.y + 8);
+  await page.waitForTimeout(800);
+  const edited = JSON.parse(readFileSync(join(board, "pages", "main", "cards", "text-1", "card.json"), "utf8")) as { text?: string };
+  check("double-clicking a text block edits it", edited.text === "Notes on the band, image 7", JSON.stringify(edited.text));
+
+  const brokenTitle = (await page.locator(".card-title", { hasText: "broken" }).boundingBox())!;
+  await page.mouse.click(brokenTitle.x + 30, brokenTitle.y + brokenTitle.height / 2);
+  await page.keyboard.press("Delete");
+  await page.waitForFunction(() => ![...document.querySelectorAll(".card-title")].some((t) => t.textContent?.includes("broken")), null, { timeout: 10_000 });
+  check("Delete removes the selected card from the board", !existsSync(join(board, "pages", "main", "cards", "broken")));
+
+  await page.getByRole("button", { name: "Comment", exact: true }).click();
+  const canvas = page.locator(".comment-capture");
+  const area = (await canvas.boundingBox())!;
+  await page.mouse.move(area.x + 200, area.y + 150);
+  await page.mouse.down();
+  await page.mouse.move(area.x + 700, area.y + 400, { steps: 8 });
+  await page.mouse.up();
+  await page.locator(".composer textarea").fill("is this right?");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.querySelectorAll(".comment-box.open").length > 0, null, { timeout: 30_000 });
+  const listed = (await (await fetch(`${base}/api/comments`)).json()) as { cards: string[]; thread: { shot?: string }[] }[];
+  check("a comment drawn in the browser lists the cards it covers", listed.length === 1 && listed[0]!.cards.length > 0, listed[0]?.cards.join(","));
+  check("the comment has a screenshot", !!listed[0]?.thread[0]?.shot);
+  for (let i = 0; i < 50 && !watched; i++) await new Promise((r) => setTimeout(r, 100));
+  check("tabula watch prints the user's comment", watched.includes("is this right?"));
+
+  await page.reload();
+  await page.locator(".card-table td").first().waitFor({ timeout: 20_000 });
+  check("after a reload the value and outputs are the server's", (await page.locator(".card-table td").first().textContent()) === "7");
+  check("no page errors", errors.length === 0, errors.join(" | "));
+} catch (error) {
+  check("the browser run finished", false, (error as Error).message.split("\n")[0]);
+} finally {
+  await browser.close();
+  watcher.kill();
+  const stopped = spawnSync(TABULA, ["stop", "--board", board], { encoding: "utf8" });
+  check("tabula stop stops the server", stopped.status === 0 && stopped.stdout.includes("stopped"), stopped.stdout.trim());
+  if (!failures) rmSync(dir, { recursive: true, force: true });
+  else process.stdout.write(`board kept for a look: ${board}\n`);
+}
+process.exit(failures ? 1 : 0);
