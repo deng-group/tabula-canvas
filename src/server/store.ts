@@ -2,6 +2,7 @@
  * The board on disk. One file per page and per card, so two agents editing two cards never write the same file;
  * every write goes to a temporary name and is renamed into place, so a reader never sees half a file.
  */
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -52,10 +53,47 @@ export class BoardStore {
     for (const pageId of this.board.pages) this.loadPage(pageId);
   }
 
-  static create(root: string, title: string): void {
+  static create(root: string, title: string, python?: string): void {
     if (existsSync(join(root, "board.json"))) throw new Refused(`${root} already holds a board`, `tabula serve ${root}`);
+    if (!title.trim()) throw new Refused("a board needs a title", 'tabula new <dir> --title "<title>"');
     mkdirSync(join(root, "pages"), { recursive: true });
-    writeAtomic(join(root, "board.json"), `${JSON.stringify({ title, pages: [] }, null, 2)}\n`);
+    const file: BoardFile = { title: title.trim(), pages: [], token: randomBytes(4).toString("hex"), ...(python ? { python } : {}) };
+    writeAtomic(join(root, "board.json"), `${JSON.stringify(file, null, 2)}\n`);
+  }
+
+  /** The board's token, made and written once for a board that has none. */
+  ensureToken(): string {
+    if (!this.board.token) {
+      this.board.token = randomBytes(4).toString("hex");
+      this.writeBoard();
+    }
+    return this.board.token;
+  }
+
+  setArchived(archived: boolean): void {
+    if (archived) this.board.archived = true;
+    else delete this.board.archived;
+    this.writeBoard();
+  }
+
+  setTitle(title: string): void {
+    if (!title.trim()) throw new Refused("a board title cannot be empty", 'tabula board set --title "<title>"');
+    this.board.title = title.trim();
+    this.writeBoard();
+  }
+
+  /** Take a page off the board. Its folder moves to `.tabula/trash/`, so nothing is lost; the path is returned. */
+  removePage(pageId: string): string {
+    this.page(pageId);
+    const trash = join(this.root, ".tabula", "trash");
+    mkdirSync(trash, { recursive: true });
+    const kept = join(trash, `${pageId}-${new Date().toISOString().replace(/[:.]/g, "-")}`);
+    renameSync(this.pageDir(pageId), kept);
+    this.pages.delete(pageId);
+    this.cards.delete(pageId);
+    this.board.pages = this.board.pages.filter((p) => p !== pageId);
+    this.writeBoard();
+    return kept;
   }
 
   pageDir(page: string): string {
@@ -100,7 +138,7 @@ export class BoardStore {
     return [...(this.cards.get(this.page(pageId).id)?.values() ?? [])];
   }
 
-  private writeBoard(): void {
+  writeBoard(): void {
     writeAtomic(join(this.root, "board.json"), `${JSON.stringify(this.board, null, 2)}\n`);
   }
 

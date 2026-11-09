@@ -13,6 +13,20 @@ ln -s ~/tabula/bin/tabula ~/.local/bin/tabula
 
 `bin/tabula` runs `src/cli/main.ts` with bun. Comment screenshots use Playwright's Chromium (`bunx playwright install chromium`); without it a comment is kept without one.
 
+## Workspaces and projects
+
+A workspace is a folder of boards, after folio's: `tabula.json`, and `boards/` holding each board's folder, either directly or inside a project folder (`boards/<project>/<board>/`, the project's name as typed in `project.json`). One server serves the whole workspace: the home page at `/` lists the projects, then the boards in no project, like a file manager (Up and a breadcrumb, search by title or token, sort by last edit or by name, Move, Archive), and each board lives at `/<token>/`, an 8-hex token made once and kept when the board moves. A board folder outside any workspace is served alone.
+
+```bash
+tabula home                                         # the default workspace ($TABULA_HOME, else ~/tabula-boards), opened on your device
+tabula init lab --title "Lab"                       # a workspace of your own
+tabula project create "NEB bands"
+tabula new --title "CO2 hop" --into neb-bands       # a board in a project (the workspace's server running)
+tabula board move --into neb-bands | --out          # run inside the board's folder
+tabula board archive | unarchive
+tabula boards                                       # every board: token, title, project, archived
+```
+
 ## Use
 
 ```bash
@@ -82,7 +96,9 @@ One file per card, so two agents editing two cards never write the same file. Th
 | Delete | select cards, then Delete or Backspace |
 | Comment | Comment tool (C), drag a box or click one card, type, Enter or the send button; or the bar at the top of the Comments tab for the whole page; the canvas shows a comment's box only while it is open in the right panel |
 | Board | the right panel's Board tab: Queue (agents work it top first; drag to reorder), Answered, Held (agents leave it), Done; drag between columns to park, release, resolve or reopen; a column's header collapses it |
-| Pages | the left panel (toggle top left, drag its edge to resize); click a page, double-click to rename, New page to add |
+| Pages | the left panel (toggle top left, drag its edge to resize); click a page, double-click to rename, New page to add, the bin on a row (confirmed with ✓) to delete; a deleted page's folder goes to `.tabula/trash/` |
+| Align | dragging or resizing a card snaps its edges and centre to the other cards' within 4 screen px, with blue guides while the drag lasts; hold Cmd/Ctrl to place it freely |
+| Scroll inside a card | a two-finger scroll over a table or page that can scroll scrolls it; elsewhere it pans the canvas |
 | Controls | each variable's slider or select is a card: drag it by its name anywhere; the panel's button puts a missing one back |
 
 ## For agents
@@ -91,4 +107,4 @@ One file per card, so two agents editing two cards never write the same file. Th
 
 ## Check
 
-`bun test/e2e.ts` (set `TABULA_PYTHON` to any Python 3) builds a board in a temporary folder through the CLI, drives it in headless Chromium and prints one line per check: rendering, controls as cards, charts and their live reference lines with no rerun, reruns, binding, dragging, the pages panel, zoom, pinch, trackpad pan, text blocks, delete, comments with screenshots, `watch`, reload, stop.
+`bun test/e2e.ts` and `bun test/workspace.ts` (set `TABULA_PYTHON` to any Python 3) builds a board in a temporary folder through the CLI, drives it in headless Chromium and prints one line per check: rendering, controls as cards, charts and their live reference lines with no rerun, reruns, binding, dragging, the pages panel, zoom, pinch, trackpad pan, text blocks, delete, comments with screenshots, `watch`, reload, stop.

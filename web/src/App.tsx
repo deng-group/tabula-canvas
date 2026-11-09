@@ -9,7 +9,7 @@ import "tldraw/tldraw.css";
 import { CARD, CardShapeUtil, type CardShape } from "./CardShape";
 import { CommentLayer } from "./Comments";
 import { Panel } from "./Panel";
-import { board, cardKey, cardStates, loadBoard, loadComments, problem, saveCard, setValue, TAB, type Board, type Card } from "./model";
+import { BASE, board, cardKey, cardStates, loadBoard, loadComments, problem, saveCard, setValue, TAB, type Board, type Card } from "./model";
 import { Rail } from "./Rail";
 import { fitCards, TextPlacer, Toolbar } from "./Toolbar";
 
@@ -78,7 +78,7 @@ function placeCard(editor: Editor, card: Card, id: TLShapeId): void {
 }
 
 function listen(editor: Editor): () => void {
-  const events = new EventSource("/api/events");
+  const events = new EventSource(`${BASE}/api/events`);
   events.onmessage = (message) => {
     const event = JSON.parse(message.data) as Record<string, any>;
     if (event.type === "board") void loadBoard().then((loaded) => mirror(editor, loaded));
@@ -100,6 +100,21 @@ function listen(editor: Editor): () => void {
 }
 
 /** Write a user's move or resize back once the drag settles. */
+/**
+ * Alignment while dragging, after folio's: a moved or resized card snaps its edges and centre to the other cards'
+ * edges and centres within 4 screen px, and the guides show in one blue (#0a84ff) only while the drag lasts.
+ * Holding Cmd/Ctrl during the drag turns snapping off (tldraw keeps Alt for its own use).
+ */
+const SNAP_BLUE = "#0a84ff";
+
+function alignWhileDragging(editor: Editor): void {
+  editor.user.updateUserPreferences({ isSnapMode: true });
+  editor.updateThemes((themes) => {
+    const theme = themes.default;
+    return { ...themes, default: { ...theme, colors: { ...theme.colors, light: { ...theme.colors.light, snap: SNAP_BLUE }, dark: { ...theme.colors.dark, snap: SNAP_BLUE } } } };
+  });
+}
+
 function keepCardsInSync(editor: Editor): () => void {
   const pending = new Map<string, ReturnType<typeof setTimeout>>();
   const stopChanges = editor.sideEffects.registerAfterChangeHandler("shape", (_before, after, source) => {
@@ -116,7 +131,10 @@ function keepCardsInSync(editor: Editor): () => void {
     );
   });
   const stopCreates = editor.sideEffects.registerAfterCreateHandler("shape", (shape, source) => {
-    if (source === "user" && shape.type !== CARD) queueMicrotask(() => editor.deleteShape(shape.id));
+    if (source !== "user") return;
+    const card = shape as CardShape;
+    const known = shape.type === CARD && board.get()?.pages.some((p) => p.id === card.props.page && p.cards.some((c) => c.id === card.props.card) && shapeIdOf(p.id, card.props.card) === shape.id);
+    if (!known) queueMicrotask(() => editor.store.mergeRemoteChanges(() => editor.deleteShape(shape.id)));
   });
   const stopDeletes = editor.sideEffects.registerBeforeDeleteHandler("shape", (shape, source) => {
     if (source === "user" && shape.type === CARD) return false;
@@ -151,6 +169,7 @@ export function App() {
     if (!editor) return;
     (window as unknown as { __TABULA_EDITOR__: Editor }).__TABULA_EDITOR__ = editor;
     let stopped = false;
+    alignWhileDragging(editor);
     const stopSync = keepCardsInSync(editor);
     const stopEvents = listen(editor);
     void loadBoard().then((loaded) => {
@@ -176,7 +195,7 @@ export function App() {
   return (
     <div className={SHOT_PAGE ? "app shot" : "app"}>
       <div className="canvas">
-        <Tldraw hideUi shapeUtils={shapeUtils} onMount={setEditor} components={SHOT_PAGE ? {} : { InFrontOfTheCanvas: InFront }} />
+        <Tldraw hideUi shapeUtils={shapeUtils} options={{ snapThreshold: 4 }} onMount={setEditor} components={SHOT_PAGE ? {} : { InFrontOfTheCanvas: InFront }} />
       </div>
       {editor && !SHOT_PAGE ? (
         <>

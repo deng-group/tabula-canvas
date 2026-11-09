@@ -4,11 +4,11 @@
  */
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { Refused } from "../core/board.js";
-import { BoardServer } from "../server/server.js";
+import { initWorkspace, workspaceOf, WorkspaceServer } from "../server/workspace.js";
 import { BoardStore, writeAtomic } from "../server/store.js";
 import { openOnDevice } from "./vscode.js";
 import { homedir } from "node:os";
@@ -17,14 +17,23 @@ const MANUAL = fileURLToPath(new URL("../../skill/SKILL.md", import.meta.url));
 
 const HELP = `tabula: a canvas of live cards driven by page variables
 
-  tabula new <dir> --title <title>             make an empty board
-  tabula serve [dir] [--port N] [--open]       start the board's server in the background
-  tabula open [dir]                            open the running board on your device through VS Code
-  tabula stop [dir]                            stop the board's server
+  tabula home [dir]                            serve the default workspace (\$TABULA_HOME, else ~/tabula-boards) and open its home page
+  tabula init [dir] [--title NAME]             make a workspace: a folder of boards, sorted into projects
+  tabula new --title <title> [--into PROJECT]  a new board in the workspace (its server running)
+  tabula new <dir> --title <title>             a new board in a folder of your choosing
+  tabula serve [dir] [--port N] [--open]       start the server of the workspace (or the lone board) holding dir
+  tabula open [dir]                            open a board, or the workspace's home page, on your device through VS Code
+  tabula stop [dir]                            stop that server
+  tabula boards                                every board of the workspace: token, title, project, archived
+  tabula project create <name> | list          projects: folders that hold boards
+  tabula board move --into <project> | --out   move this board into a project or out of every project
+  tabula board archive | unarchive             hide the board from the home page, or show it again
+  tabula board set --title <title>
   tabula show                                  the board as JSON: pages, variables, cards and their state
 
   tabula page add <id> --title <title>
   tabula page set <id> --title <title>
+  tabula page rm <id>                          take the page off the board (its folder goes to .tabula/trash/)
   tabula var add <name> --number MIN,MAX[,STEP] --value V [--page P] [--x X --y Y --w W --h H | --no-control]
   tabula var add <name> --choice A,B,C --value V [--page P] [...]
                                                a variable and its control (slider or select) as a card on the canvas;
@@ -75,6 +84,8 @@ const OPTIONS = {
   once: { type: "boolean" },
   var: { type: "string" },
   "no-control": { type: "boolean" },
+  into: { type: "string" },
+  out: { type: "boolean" },
   claude: { type: "boolean" },
   agents: { type: "boolean" },
   dir: { type: "string" },
@@ -100,21 +111,49 @@ function parse(args: string[]) {
   return parseArgs({ args: joinNegatives(args), options: OPTIONS, allowPositionals: true, strict: true });
 }
 
-function findBoard(values: Values, given?: string): string {
-  if (given) return resolve(given);
-  if (values.board) return resolve(values.board);
-  if (process.env.TABULA_BOARD) return resolve(process.env.TABULA_BOARD);
-  let dir = process.cwd();
+/** The board folder at or above `from`, or null. */
+function boardAbove(from: string): string | null {
+  let dir = from;
   while (true) {
     if (existsSync(join(dir, "board.json"))) return dir;
     const up = dirname(dir);
-    if (up === dir) throw new Refused("no board here: no board.json in this folder or above it", "tabula new <dir> --title <title>, or pass --board <dir>");
+    if (up === dir) return null;
     dir = up;
   }
 }
 
-function serverFile(board: string): string {
-  return join(board, ".tabula", "server.json");
+function findBoard(values: Values, given?: string): string {
+  const from = given ? resolve(given) : values.board ? resolve(values.board) : process.env.TABULA_BOARD ? resolve(process.env.TABULA_BOARD) : process.cwd();
+  const board = boardAbove(from);
+  if (!board) throw new Refused(`no board at ${from}: no board.json there or above it`, "tabula new <dir> --title <title>, or pass --board <dir>");
+  return board;
+}
+
+/** What a server serves for a folder: its workspace when it is in one, else the board it is in. */
+function servedRoot(from: string): string {
+  const workspace = workspaceOf(from);
+  if (workspace) return workspace;
+  const board = boardAbove(from);
+  if (!board) throw new Refused(`${from} is in no workspace and no board`, `tabula init ${from}  # a workspace, or tabula new ${from} --title "<title>"`);
+  return board;
+}
+
+function findRoot(values: Values, given?: string): string {
+  return servedRoot(given ? resolve(given) : values.board ? resolve(values.board) : process.env.TABULA_BOARD ? resolve(process.env.TABULA_BOARD) : process.cwd());
+}
+
+/** The default workspace `tabula home` opens: $TABULA_HOME, else ~/tabula-boards, made on first use. */
+function homeWorkspace(given?: string): string {
+  const root = given ? resolve(given) : process.env.TABULA_HOME ? resolve(process.env.TABULA_HOME) : join(homedir(), "tabula-boards");
+  const found = workspaceOf(root);
+  if (found) return found;
+  initWorkspace(root, "tabula");
+  process.stdout.write(`made the workspace ${root}\n`);
+  return root;
+}
+
+function serverFile(root: string): string {
+  return join(root, ".tabula", "server.json");
 }
 
 function alive(pid: number): boolean {
@@ -126,30 +165,45 @@ function alive(pid: number): boolean {
   }
 }
 
-async function runningBase(board: string): Promise<string | null> {
-  if (!existsSync(serverFile(board))) return null;
-  const { port, pid } = JSON.parse(readFileSync(serverFile(board), "utf8")) as { port: number; pid: number };
+async function runningBase(root: string): Promise<string | null> {
+  if (!existsSync(serverFile(root))) return null;
+  const { port, pid } = JSON.parse(readFileSync(serverFile(root), "utf8")) as { port: number; pid: number };
   if (!alive(pid)) return null;
   const base = `http://127.0.0.1:${port}`;
-  const res = await fetch(`${base}/api/board`, { signal: AbortSignal.timeout(5000) }).catch(() => null);
+  const res = await fetch(`${base}/api/workspace`, { signal: AbortSignal.timeout(5000) }).catch(() => null);
   return res?.ok ? base : null;
 }
 
-async function base(board: string): Promise<string> {
-  const found = await runningBase(board);
-  if (!found) throw new Refused(`no tabula server is running for ${board}`, `tabula serve ${board}`);
+async function base(root: string): Promise<string> {
+  const found = await runningBase(root);
+  if (!found) throw new Refused(`no tabula server is running for ${root}`, `tabula serve ${root}`);
   return found;
 }
 
-async function call(board: string, method: string, path: string, body?: unknown): Promise<unknown> {
-  const res = await fetch(`${await base(board)}${path}`, {
-    method,
-    headers: { "content-type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+async function request(url: string, method: string, body?: unknown): Promise<unknown> {
+  const res = await fetch(url, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
   const answer = (await res.json()) as { error?: string; fix?: string };
   if (!res.ok) throw new Refused(answer.error ?? `HTTP ${res.status}`, answer.fix ?? "tabula --help");
   return answer;
+}
+
+/** A call to the workspace server itself: boards, projects. */
+async function workspaceCall(root: string, method: string, path: string, body?: unknown): Promise<unknown> {
+  return request(`${await base(root)}${path}`, method, body);
+}
+
+/** The token of a board, read from its board.json; a board the server has not seen yet is mounted first. */
+async function tokenOf(board: string): Promise<string> {
+  const read = () => (JSON.parse(readFileSync(join(board, "board.json"), "utf8")) as { token?: string }).token;
+  if (!read()) await workspaceCall(servedRoot(board), "POST", "/api/rescan");
+  const token = read();
+  if (!token) throw new Refused(`${board} has no token and the server did not give it one`, `tabula serve ${servedRoot(board)}`);
+  return token;
+}
+
+/** A call to one board's app, at `/<token>/api/...`. */
+async function call(board: string, method: string, path: string, body?: unknown): Promise<unknown> {
+  return request(`${await base(servedRoot(board))}/${await tokenOf(board)}${path}`, method, body);
 }
 
 function need<T>(value: T | undefined, what: string, fix: string): T {
@@ -200,40 +254,41 @@ function print(value: unknown): void {
   process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
 }
 
-async function serve(board: string, values: Values): Promise<void> {
+async function serve(root: string, values: Values, path = ""): Promise<string> {
   if (values.foreground) {
-    const server = new BoardServer(board);
+    const server = new WorkspaceServer(root);
     const port = await server.listen(numberOf(values.port, "port") ?? 0);
-    mkdirSync(join(board, ".tabula"), { recursive: true });
-    writeAtomic(serverFile(board), `${JSON.stringify({ port, pid: process.pid, started: new Date().toISOString() })}\n`);
-    process.stdout.write(`tabula serving ${board} on http://127.0.0.1:${port}/\n`);
+    mkdirSync(join(root, ".tabula"), { recursive: true });
+    writeAtomic(serverFile(root), `${JSON.stringify({ port, pid: process.pid, started: new Date().toISOString() })}\n`);
+    process.stdout.write(`tabula serving ${root} on http://127.0.0.1:${port}/\n`);
     process.on("SIGTERM", () => void server.close().finally(() => process.exit(0)));
-    return;
+    return `http://127.0.0.1:${port}`;
   }
-  new BoardStore(board);
-  let found = await runningBase(board);
-  if (found) process.stdout.write(`already serving ${board} on ${found}/\n`);
+  let found = await runningBase(root);
+  if (found) process.stdout.write(`already serving ${root} on ${found}/\n`);
   else {
-    mkdirSync(join(board, ".tabula"), { recursive: true });
-    const log = openSync(join(board, ".tabula", "server.log"), "a");
+    new WorkspaceServer(root);
+    mkdirSync(join(root, ".tabula"), { recursive: true });
+    const log = openSync(join(root, ".tabula", "server.log"), "a");
     const main = fileURLToPath(import.meta.url);
-    const args = [main, "serve", board, "--foreground", ...(values.port ? ["--port", values.port] : [])];
+    const args = [main, "serve", root, "--foreground", ...(values.port ? ["--port", values.port] : [])];
     const child = spawn(process.execPath, args, { detached: true, stdio: ["ignore", log, log] });
     child.unref();
     for (let i = 0; i < 100 && !found; i++) {
       await new Promise((r) => setTimeout(r, 200));
       if (!alive(child.pid!)) break;
-      found = await runningBase(board);
+      found = await runningBase(root);
     }
-    if (!found) throw new Refused(`the server did not start; its log is ${join(board, ".tabula", "server.log")}`, `tabula serve ${board} --foreground  # to see the error`);
-    process.stdout.write(`tabula serving ${board} on ${found}/ (pid ${child.pid}, log ${join(board, ".tabula", "server.log")})\n`);
+    if (!found) throw new Refused(`the server did not start; its log is ${join(root, ".tabula", "server.log")}`, `tabula serve ${root} --foreground  # to see the error`);
+    process.stdout.write(`tabula serving ${root} on ${found}/ (pid ${child.pid}, log ${join(root, ".tabula", "server.log")})\n`);
   }
-  if (values.open) await openOnDevice(found);
+  if (values.open) await openOnDevice(found, path);
+  return found;
 }
 
-async function stop(board: string): Promise<void> {
-  if (!existsSync(serverFile(board))) throw new Refused(`no server record for ${board}`, `tabula serve ${board}`);
-  const { pid } = JSON.parse(readFileSync(serverFile(board), "utf8")) as { pid: number };
+async function stop(root: string): Promise<void> {
+  if (!existsSync(serverFile(root))) throw new Refused(`no server record for ${root}`, `tabula serve ${root}`);
+  const { pid } = JSON.parse(readFileSync(serverFile(root), "utf8")) as { pid: number };
   if (!alive(pid)) {
     process.stdout.write(`the server (pid ${pid}) had already stopped\n`);
     return;
@@ -244,8 +299,26 @@ async function stop(board: string): Promise<void> {
   process.stdout.write(`stopped the server (pid ${pid})\n`);
 }
 
+/** The page `tabula open` shows for a folder: the board's `/<token>/` inside a board, the home page otherwise. */
+async function pathFor(from: string): Promise<string> {
+  const board = boardAbove(from);
+  const workspace = workspaceOf(from);
+  if (board && (!workspace || board.startsWith(workspace + "/"))) return `${await tokenOf(board)}/`;
+  return "";
+}
+
+/** `pathFor` once the server runs, since a board's token may be written by the server on its first start. */
+async function pathAfterStart(root: string, from: string): Promise<string> {
+  const board = boardAbove(from);
+  if (!board || (root !== board && !board.startsWith(root + "/"))) return "";
+  const read = (JSON.parse(readFileSync(join(board, "board.json"), "utf8")) as { token?: string }).token;
+  if (read) return `${read}/`;
+  new WorkspaceServer(root);
+  return `${(JSON.parse(readFileSync(join(board, "board.json"), "utf8")) as { token: string }).token}/`;
+}
+
 async function watch(board: string, once: boolean): Promise<void> {
-  const res = await fetch(`${await base(board)}/api/events`);
+  const res = await fetch(`${await base(servedRoot(board))}/${await tokenOf(board)}/api/events`);
   if (!res.body) throw new Refused("the server sent no event stream", `tabula serve ${board}`);
   const decoder = new TextDecoder();
   let buffer = "";
@@ -275,9 +348,22 @@ async function main(argv: string[]): Promise<void> {
     return;
   }
   if (verb === "new") {
-    const dir = resolve(need(sub, "the board folder", "tabula new <dir> --title <title>"));
-    BoardStore.create(dir, need(values.title, "--title", `tabula new ${dir} --title <title>`));
-    process.stdout.write(`made board ${dir}; next: tabula serve ${dir}\n`);
+    const title = need(values.title, "--title", 'tabula new [dir] --title "<title>" [--project P]');
+    if (!sub) {
+      const root = findRoot(values);
+      return print(await workspaceCall(root, "POST", "/api/boards", { title, project: values.into ?? null }));
+    }
+    const dir = resolve(sub);
+    BoardStore.create(dir, title);
+    const root = workspaceOf(dir);
+    if (root && (await runningBase(root))) await workspaceCall(root, "POST", "/api/rescan");
+    process.stdout.write(`made board ${dir}; next: tabula serve ${root ?? dir}\n`);
+    return;
+  }
+  if (verb === "init") {
+    const dir = resolve(sub ?? ".");
+    initWorkspace(dir, values.title ?? basename(dir));
+    process.stdout.write(`made the workspace ${dir}; boards go under ${join(dir, "boards")}; next: tabula serve ${dir}\n`);
     return;
   }
   if (verb === "manual") {
@@ -292,17 +378,46 @@ async function main(argv: string[]): Promise<void> {
     writeAtomic(join(folder, "SKILL.md"), readFileSync(MANUAL, "utf8"));
     return print({ installed: join(folder, "SKILL.md") });
   }
-  if (verb === "serve") return serve(findBoard(values, sub), values);
-  if (verb === "stop") return stop(findBoard(values, sub));
-  const board = findBoard(values, verb === "open" ? sub : undefined);
-  if (verb === "open") {
-    process.exitCode = (await openOnDevice(await base(board))) ? 0 : 1;
+  if (verb === "home") {
+    const root = homeWorkspace(sub);
+    await serve(root, { ...values, open: true });
     return;
+  }
+  if (verb === "serve") {
+    const from = sub ? resolve(sub) : values.board ? resolve(values.board) : process.cwd();
+    const root = servedRoot(from);
+    await serve(root, values, values.open ? await pathAfterStart(root, from) : "");
+    return;
+  }
+  if (verb === "stop") return stop(findRoot(values, sub));
+  if (verb === "open") {
+    const from = sub ? resolve(sub) : values.board ? resolve(values.board) : process.cwd();
+    const root = servedRoot(from);
+    process.exitCode = (await openOnDevice(await base(root), await pathFor(from))) ? 0 : 1;
+    return;
+  }
+  if (verb === "boards") return print(await workspaceCall(findRoot(values, sub), "GET", "/api/boards"));
+  if (verb === "project") {
+    const root = findRoot(values);
+    if (sub === "create") return print(await workspaceCall(root, "POST", "/api/projects", { name: need(rest[0], "the project name", 'tabula project create "<name>"') }));
+    if (sub === "list") return print(await workspaceCall(root, "GET", "/api/projects"));
+  }
+  const board = findBoard(values);
+  if (verb === "board") {
+    const root = servedRoot(board);
+    const token = await tokenOf(board);
+    if (sub === "move") {
+      if (!values.into && !values.out) throw new Refused("say where: --into <project> or --out", "tabula board move --into <project>");
+      return print(await workspaceCall(root, "POST", `/api/boards/${token}/move`, { project: values.out ? null : values.into }));
+    }
+    if (sub === "archive" || sub === "unarchive") return print(await workspaceCall(root, "POST", `/api/boards/${token}/${sub}`, {}));
+    if (sub === "set") return print(await workspaceCall(root, "PATCH", `/api/boards/${token}`, { title: need(values.title, "--title", 'tabula board set --title "<title>"') }));
   }
   if (verb === "show") return print(await call(board, "GET", "/api/board"));
   if (verb === "watch") return watch(board, !!values.once);
   if (verb === "page") {
     const id = need(rest[0], "the page id", `tabula page ${sub ?? "add"} <id> --title <title>`);
+    if (sub === "rm") return print(await call(board, "DELETE", `/api/pages/${id}`));
     const title = need(values.title, "--title", `tabula page ${sub} ${id} --title <title>`);
     if (sub === "add") return print(await call(board, "POST", "/api/pages", { id, title }));
     if (sub === "set") return print(await call(board, "PATCH", `/api/pages/${id}`, { title }));

@@ -4,10 +4,10 @@
  * renamed by a double-click, added at the foot. Under the pages, the current page's variables, each with a button to
  * put its control on the canvas when it has none there.
  */
-import { PanelLeft, Plus, SlidersHorizontal } from "lucide-react";
+import { Check, PanelLeft, Plus, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useValue, type Editor } from "tldraw";
-import { addControl, addPage, board, renamePage, values } from "./model";
+import { addControl, addPage, board, deletePage, renamePage, values } from "./model";
 
 const OPEN_KEY = "tabula.rail";
 const WIDTH_KEY = "tabula.rail.width";
@@ -38,6 +38,7 @@ function slug(title: string, taken: string[]): string {
 
 function PageRow({ editor, id, title, cards, current }: { editor: Editor; id: string; title: string; cards: number; current: boolean }) {
   const [renaming, setRenaming] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const [draft, setDraft] = useState(title);
   const finish = () => {
     setRenaming(false);
@@ -57,19 +58,39 @@ function PageRow({ editor, id, title, cards, current }: { editor: Editor; id: st
         }}
       />
     );
+  const remove = () => {
+    setConfirming(false);
+    void deletePage(id);
+  };
   return (
-    <button
-      className="rail-row"
-      aria-current={current ? "page" : undefined}
-      onClick={() => editor.setCurrentPage(`page:${id}` as never)}
-      onDoubleClick={() => {
-        setDraft(title);
-        setRenaming(true);
-      }}
-    >
-      <span className="rail-row-title">{title}</span>
-      <span className="rail-row-count">{cards}</span>
-    </button>
+    <div className="rail-row-wrap">
+      <button
+        className="rail-row"
+        aria-current={current ? "page" : undefined}
+        onClick={() => editor.setCurrentPage(`page:${id}` as never)}
+        onDoubleClick={() => {
+          setDraft(title);
+          setRenaming(true);
+        }}
+      >
+        <span className="rail-row-title">{title}</span>
+        <span className="rail-row-count">{cards}</span>
+      </button>
+      {confirming ? (
+        <span className="confirm" role="group" aria-label={`Delete the page ${title}?`}>
+          <button className="icon-button small" aria-label="Keep the page" onClick={() => setConfirming(false)}>
+            <X size={14} strokeWidth={1.75} />
+          </button>
+          <button className="icon-button small danger-solid" aria-label="Delete the page" onClick={remove} autoFocus>
+            <Check size={14} strokeWidth={1.75} />
+          </button>
+        </span>
+      ) : (
+        <button className="icon-button small rail-row-delete" aria-label={`Delete page ${title}`} onClick={() => setConfirming(true)}>
+          <Trash2 size={13} strokeWidth={1.75} />
+        </button>
+      )}
+    </div>
   );
 }
 

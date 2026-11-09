@@ -63,6 +63,22 @@ function Output({ output, base, bound, page }: { output: CardOutput; base: strin
   );
 }
 
+/**
+ * Whether a wheel turn over a card should scroll something inside it rather than move the canvas: true when some
+ * element between the target and the card body can still scroll in the wheel's direction. The listener is native and
+ * on the card body, so it runs before tldraw's own wheel handler on the canvas, which would cancel the scroll.
+ */
+function scrollsInside(target: HTMLElement, body: HTMLElement, dx: number, dy: number): boolean {
+  for (let at: HTMLElement | null = target; at && at !== body.parentElement; at = at.parentElement) {
+    const style = getComputedStyle(at);
+    const canY = /(auto|scroll)/.test(style.overflowY) && at.scrollHeight > at.clientHeight + 1;
+    const canX = /(auto|scroll)/.test(style.overflowX) && at.scrollWidth > at.clientWidth + 1;
+    if (canY && dy !== 0 && (dy < 0 ? at.scrollTop > 0 : at.scrollTop + at.clientHeight < at.scrollHeight - 1)) return true;
+    if (canX && dx !== 0 && (dx < 0 ? at.scrollLeft > 0 : at.scrollLeft + at.clientWidth < at.scrollWidth - 1)) return true;
+  }
+  return false;
+}
+
 const findCard = (page: string, id: string): Card | undefined => board.get()?.pages.find((p) => p.id === page)?.cards.find((c) => c.id === id);
 
 /** A text block: its words, or, while tldraw has it in editing (double-click), a box to type in. What was typed is saved when editing ends: Escape, or a click elsewhere. */
@@ -133,19 +149,25 @@ function CardView({ shape }: { shape: CardShape }) {
   if (card && card.text !== undefined) return <TextView shape={shape} card={card} />;
   if (card && card.control !== undefined) return <ControlView shape={shape} card={card} />;
   const stop = (event: React.PointerEvent) => event.stopPropagation();
-  const wheel = (event: React.WheelEvent) => {
-    if (event.ctrlKey || event.metaKey) return;
-    const scroller = (event.target as HTMLElement).closest(".card-table");
-    if (scroller && scroller.scrollHeight > scroller.clientHeight) event.stopPropagation();
-  };
+  const body = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const element = body.current;
+    if (!element) return;
+    const onWheel = (event: WheelEvent) => {
+      if (event.ctrlKey || event.metaKey) return;
+      if (scrollsInside(event.target as HTMLElement, element, event.deltaX, event.deltaY)) event.stopPropagation();
+    };
+    element.addEventListener("wheel", onWheel, { passive: true });
+    return () => element.removeEventListener("wheel", onWheel);
+  }, []);
   return (
-    <HTMLContainer className="card" style={{ width: shape.props.w, height: shape.props.h }}>
+    <HTMLContainer className="card" data-card={id} style={{ width: shape.props.w, height: shape.props.h }}>
       <div className="card-title" style={{ height: TITLE_BAR }}>
         <span>{card?.title || id}</span>
         {state?.running ? <span className="card-running">running</span> : null}
         {state?.error ? <span className="card-failed">failed</span> : null}
       </div>
-      <div className="card-body" onPointerDown={stop} onWheel={wheel}>
+      <div ref={body} className="card-body" onPointerDown={stop}>
         {state?.output && state.base ? <Output output={state.output} base={state.base} bound={card?.bind ?? []} page={page} /> : null}
         {!state?.output && !state?.error ? <div className="card-empty">{state?.running ? "running" : "waiting"}</div> : null}
         {state?.error ? <pre className="card-error">{state.error}</pre> : null}

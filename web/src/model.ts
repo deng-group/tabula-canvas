@@ -68,6 +68,12 @@ export interface BoardComment {
 
 export const rankOf = (comment: BoardComment) => comment.rank ?? Date.parse(comment.createdAt);
 
+/** The board this page shows: the first part of the address, `/<token>/`; null on the workspace's home page. */
+export const TOKEN = /^[0-9a-f]{8}$/.test(location.pathname.split("/")[1] ?? "") ? location.pathname.split("/")[1]! : null;
+
+/** Where this board's API, cache and comment files are: `/<token>`. */
+export const BASE = TOKEN ? `/${TOKEN}` : "";
+
 /** Which browser tab sent a change, so its own echo from the server is not applied twice. */
 export const TAB = Math.random().toString(36).slice(2);
 
@@ -84,7 +90,7 @@ export const openComment = atom<string | null>("openComment", null);
 export const cardKey = (page: string, card: string) => `${page}/${card}`;
 
 async function call(method: string, path: string, body?: unknown): Promise<unknown> {
-  const res = await fetch(path, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const res = await fetch(path.startsWith("/api/") ? BASE + path : path, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
   const answer = (await res.json()) as { error?: string; fix?: string };
   if (!res.ok) {
     problem.set(`${answer.error}${answer.fix ? ` (${answer.fix})` : ""}`);
@@ -126,6 +132,8 @@ export function addControl(page: string, name: string, at: { x: number; y: numbe
   for (let n = 2; taken.has(id); n++) id = `control-${name}-${n}`;
   return call("POST", `/api/pages/${page}/cards`, { id, control: name, x: Math.round(at.x - 210), y: Math.round(at.y - 32), w: 420, h: 64 });
 }
+
+export const deletePage = (id: string) => call("DELETE", `/api/pages/${id}`);
 
 export const deleteCard = (page: string, card: string) => call("DELETE", `/api/pages/${page}/cards/${card}`);
 

@@ -34,6 +34,16 @@ A scatter series is `{"label", "points": [{"x", "y"}, ...]}`. An axis takes `lab
 reference line is `{"x": number | {"$var": name}}` or `{"y": ...}`, with an optional `label`. A `$var` must be a variable
 of the card's page; the server refuses the output otherwise, naming it.
 
+## Workspaces and projects
+
+Boards usually live in a workspace (a folder with `tabula.json`; boards under `boards/`, grouped into project folders).
+One server serves it: the home page at `/`, each board at `/<token>/`. `tabula serve` and `tabula open` in a board's
+folder find the workspace above it; `tabula open` opens that board, and `tabula open` at the workspace root opens
+the home page. `tabula new --title T [--into PROJECT]` makes a board in the running workspace; `tabula project
+create "<name>"`, `tabula board move --into <project> | --out`, `tabula board archive`, `tabula boards`. A page is
+deleted with `tabula page rm <id>` (its folder goes to the board's `.tabula/trash/`). Never delete a board's folder;
+archive it.
+
 ## A board in six commands
 
 ```bash

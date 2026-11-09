@@ -79,11 +79,11 @@ async function post<T>(base: string, path: string, body: unknown): Promise<T | n
 }
 
 /** Open the board on the user's machine; true once a browser loaded it. */
-export async function openOnDevice(base: string): Promise<boolean> {
+export async function openOnDevice(base: string, path = ""): Promise<boolean> {
   for (const [attempt, wait] of [[1, 6000], [2, 4000]] as const) {
     const relay = await post<{ port: number }>(base, "/api/open-port", {});
     if (!relay?.port) break;
-    const url = `http://127.0.0.1:${relay.port}/`;
+    const url = `http://127.0.0.1:${relay.port}/${path}`;
     if (!(await openInEditor(url))) {
       process.stdout.write(`no VS Code window answered; open ${base}/ in a browser, or forward it: ssh -L ${new URL(base).port}:127.0.0.1:${new URL(base).port} ${hostname()}\n`);
       return false;

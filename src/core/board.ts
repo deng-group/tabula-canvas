@@ -21,8 +21,17 @@ export const choiceVariable = z
 export const variable = z.union([numberVariable, choiceVariable]);
 export type Variable = z.infer<typeof variable>;
 
+export const TOKEN = /^[0-9a-f]{8}$/;
+
 export const boardFile = z
-  .object({ title: z.string().min(1), pages: z.array(id), python: z.string().min(1).optional() })
+  .object({
+    title: z.string().min(1),
+    pages: z.array(id),
+    python: z.string().min(1).optional(),
+    /** The board's address, `/<token>/`: 8 hex digits made once, kept when the board moves between projects. */
+    token: z.string().regex(TOKEN).optional(),
+    archived: z.boolean().optional(),
+  })
   .strict();
 export type BoardFile = z.infer<typeof boardFile>;
 

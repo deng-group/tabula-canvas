@@ -16,7 +16,7 @@ import { Check, ChevronRight, KanbanSquare, MessageSquare, PanelRight } from "lu
 import { CommentInput } from "./CommentInput";
 import { useEffect, useRef, useState } from "react";
 import { useValue, type Editor } from "tldraw";
-import { addComment, board, comments, moveComment, openComment, rankOf, replyComment, resolveComment, type BoardComment, type CommentStatus } from "./model";
+import { addComment, BASE, board, comments, moveComment, openComment, rankOf, replyComment, resolveComment, type BoardComment, type CommentStatus } from "./model";
 
 const OPEN_KEY = "tabula.panel";
 const WIDTH_KEY = "tabula.panel.width";
@@ -79,7 +79,7 @@ function Thread({ editor, comment }: { editor: Editor; comment: BoardComment }) 
           <span className="thread-age">{age(comment.updatedAt)}</span>
         </div>
         {first ? <div className="message mine">{first.text}</div> : null}
-        {open && first?.shot ? <img className="message-shot" src={`/comments/${comment.id}/${first.shot}`} alt="The commented region when it was written" /> : null}
+        {open && first?.shot ? <img className="message-shot" src={`${BASE}/comments/${comment.id}/${first.shot}`} alt="The commented region when it was written" /> : null}
         {open
           ? rest.map((message, i) => (
               <div key={i} className={message.author === "user" ? "message mine" : "message"}>
