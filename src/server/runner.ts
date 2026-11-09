@@ -9,7 +9,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
-import { cardOutput, dependedValues, isText, type Card, type CardOutput } from "../core/board.js";
+import { cardOutput, chartVariables, dependedValues, runs, type Card, type CardOutput } from "../core/board.js";
 import type { BoardStore } from "./store.js";
 import { writeAtomic } from "./store.js";
 
@@ -75,7 +75,7 @@ export class Runner {
 
   /** Bring a card up to date: show the cached output for its current values, or queue a run. */
   refresh(card: Card, force = false): void {
-    if (isText(card)) return;
+    if (!runs(card)) return;
     const slot = this.slot(card);
     const key = this.keyOf(card);
     slot.state.key = key;
@@ -143,9 +143,9 @@ export class Runner {
     let error = result.error;
     if (!error) {
       try {
-        output = checkOutput(JSON.parse(result.lastLine), outDir);
+        output = checkOutput(JSON.parse(result.lastLine), outDir, Object.keys(this.store.page(card.page).variables));
       } catch (problem) {
-        error = `the last stdout line must be {"image": file}, {"html": file} or {"table": {...}}: ${(problem as Error).message}`;
+        error = `the last stdout line must be {"image": file}, {"html": file}, {"table": {...}} or {"chart": {...}}: ${(problem as Error).message}`;
       }
     }
     if (output) {
@@ -158,8 +158,13 @@ export class Runner {
   }
 }
 
-function checkOutput(raw: unknown, outDir: string): CardOutput {
+function checkOutput(raw: unknown, outDir: string, variables: string[]): CardOutput {
   const output = cardOutput.parse(raw);
+  if ("chart" in output) {
+    const missing: string[] = [];
+    for (const name of chartVariables(output.chart)) if (!variables.includes(name)) missing.push(name);
+    if (missing.length) throw new Error(`the chart's lines name ${missing.join(", ")}, which the page does not declare (it has ${variables.join(", ") || "none"})`);
+  }
   const file = "image" in output ? output.image : "html" in output ? output.html : null;
   if (file !== null) {
     const full = resolve(outDir, file);

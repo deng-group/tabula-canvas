@@ -27,8 +27,12 @@ export function fitCards(editor: Editor, animate = true): void {
   const bounds = editor.getCurrentPageBounds();
   if (!bounds) return;
   const viewport = editor.getViewportScreenBounds();
-  const zoom = Math.min(1, (viewport.w - 160) / bounds.w, (viewport.h - 160) / bounds.h);
-  editor.setCamera({ x: viewport.w / 2 / zoom - bounds.midX, y: viewport.h / 2 / zoom - bounds.midY, z: zoom }, animate ? { animation: { duration: ZOOM_MS } } : { immediate: true });
+  const rail = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--rail-w")) || 0;
+  const left = rail ? rail + 24 : 0;
+  const width = viewport.w - left;
+  const zoom = Math.min(1, (width - 120) / bounds.w, (viewport.h - 160) / bounds.h);
+  const centreX = left + width / 2;
+  editor.setCamera({ x: centreX / zoom - bounds.midX, y: viewport.h / 2 / zoom - bounds.midY, z: zoom }, animate ? { animation: { duration: ZOOM_MS } } : { immediate: true });
 }
 
 export function choose(editor: Editor, next: Tool): void {
@@ -86,20 +90,21 @@ export function Toolbar({ editor }: { editor: Editor }) {
           <entry.icon size={16} strokeWidth={1.75} />
         </button>
       ))}
-      <span className="rule" />
       <button className="icon-button danger" disabled={!selected} aria-label="Delete" onClick={() => removeSelected(editor)} data-tip="Delete  ⌫">
         <Trash2 size={16} strokeWidth={1.75} />
       </button>
+      <span className="rule vertical" />
+      <Zoom editor={editor} />
     </div>
   );
 }
 
 /** Zoom out, the zoom level (press for 100%), zoom in, and fit every card on the page. Pinch and Cmd/Ctrl +/- do the same. */
-export function ZoomControls({ editor }: { editor: Editor }) {
+function Zoom({ editor }: { editor: Editor }) {
   const zoom = useValue("zoom", () => editor.getZoomLevel(), [editor]);
   const move = { animation: { duration: ZOOM_MS } };
   return (
-    <div className="zoom pane" role="group" aria-label="Zoom">
+    <div className="zoom" role="group" aria-label="Zoom">
       <button className="icon-button" aria-label="Zoom out" data-tip="Zoom out  ⌘−" onClick={() => editor.zoomOut(undefined, move)}>
         <Minus size={16} strokeWidth={1.75} />
       </button>

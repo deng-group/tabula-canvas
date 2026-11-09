@@ -41,13 +41,54 @@ export const cardFile = z
     bind: z.array(id).default([]),
     timeout: z.number().positive().default(300),
     text: z.string().optional(),
+    control: id.optional(),
   })
   .strict()
-  .refine((c) => c.text === undefined || (c.depends.length === 0 && c.bind.length === 0), { message: "a text card has no depends or bind" });
+  .refine((c) => c.text === undefined || c.control === undefined, { message: "a card is a text block or a control, not both" })
+  .refine((c) => (c.text === undefined && c.control === undefined) || (c.depends.length === 0 && c.bind.length === 0), {
+    message: "a text block or a control has no depends or bind",
+  });
 export type CardFile = z.infer<typeof cardFile>;
+
+const varRef = z.object({ $var: id }).strict();
+const position = z.union([z.number(), varRef]);
+const axis = z
+  .object({ label: z.string().optional(), min: z.number().optional(), max: z.number().optional(), data: z.array(z.union([z.number(), z.string()])).optional(), log: z.boolean().optional() })
+  .strict();
+const series = z
+  .object({
+    label: z.string().optional(),
+    data: z.array(z.union([z.number(), z.null()])).optional(),
+    points: z.array(z.object({ x: z.number(), y: z.number() }).strict()).optional(),
+    color: z.string().optional(),
+  })
+  .strict();
+
+/** A chart drawn in the browser (MUI X Charts). Reference lines may take their position from a page variable: `{"$var": "image"}`. */
+export const chart = z
+  .object({
+    kind: z.enum(["line", "scatter", "bar"]),
+    x: axis.optional(),
+    y: axis.optional(),
+    series: z.array(series).min(1),
+    lines: z.array(z.object({ x: position.optional(), y: position.optional(), label: z.string().optional() }).strict()).default([]),
+  })
+  .strict()
+  .refine((c) => c.kind === "scatter" ? c.series.every((s) => s.points) : c.series.every((s) => s.data) && c.x?.data !== undefined, {
+    message: "a scatter series gives points [{x, y}]; a line or bar chart gives x.data and each series' data, aligned with it",
+  });
+export type Chart = z.infer<typeof chart>;
+
+/** Every page variable a chart's reference lines name. */
+export function chartVariables(value: Chart): string[] {
+  const names: string[] = [];
+  for (const line of value.lines) for (const at of [line.x, line.y]) if (at && typeof at === "object" && !names.includes(at.$var)) names.push(at.$var);
+  return names;
+}
 
 /** What a card script prints as its last stdout line. */
 export const cardOutput = z.union([
+  z.object({ chart }).strict(),
   z.object({ image: z.string().min(1) }).strict(),
   z.object({ html: z.string().min(1) }).strict(),
   z.object({ table: z.object({ columns: z.array(z.string()), rows: z.array(z.array(z.union([z.string(), z.number(), z.null()]))) }).strict() }).strict(),
@@ -56,6 +97,12 @@ export type CardOutput = z.infer<typeof cardOutput>;
 
 /** A text card holds its words in card.json and has no script. */
 export const isText = (card: Pick<CardFile, "text">) => card.text !== undefined;
+
+/** A control card is the slider or select of one page variable, placed on the canvas like any card; it has no script. */
+export const isControl = (card: Pick<CardFile, "control">) => card.control !== undefined;
+
+/** Whether a card runs a script. */
+export const runs = (card: Pick<CardFile, "text" | "control">) => !isText(card) && !isControl(card);
 
 export interface Card extends CardFile {
   id: string;
@@ -86,9 +133,11 @@ export function parseRecord<T>(schema: z.ZodType<T>, value: unknown, where: stri
 }
 
 /** Every name a card depends on or binds that its page does not declare. */
-export function undeclared(card: Pick<CardFile, "depends" | "bind">, page: PageFile): string[] {
+export function undeclared(card: Pick<CardFile, "depends" | "bind" | "control">, page: PageFile): string[] {
   const missing: string[] = [];
-  for (const name of [...card.depends, ...card.bind]) if (!(name in page.variables) && !missing.includes(name)) missing.push(name);
+  const names = [...card.depends, ...card.bind];
+  if (card.control !== undefined) names.push(card.control);
+  for (const name of names) if (!(name in page.variables) && !missing.includes(name)) missing.push(name);
   return missing;
 }
 

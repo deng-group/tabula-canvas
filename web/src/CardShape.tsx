@@ -5,6 +5,8 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { BaseBoxShapeUtil, HTMLContainer, T, useEditor, useValue, type RecordProps, type TLShape } from "tldraw";
+import { ChartView } from "./Chart";
+import { Control } from "./Controls";
 import { board, cardKey, cardStates, saveCard, values, type Card, type CardOutput } from "./model";
 
 export const CARD = "card";
@@ -33,6 +35,7 @@ function Output({ output, base, bound, page }: { output: CardOutput; base: strin
   );
   const post = () => frame.current?.contentWindow?.postMessage({ board: "variables", values: JSON.parse(live) }, "*");
   useEffect(post, [live]);
+  if ("chart" in output) return <ChartView spec={output.chart} page={page} />;
   if ("image" in output) return <img className="card-image" src={base + output.image} draggable={false} />;
   if ("html" in output)
     return <iframe ref={frame} className="card-frame" src={base + output.html} onLoad={post} sandbox="allow-scripts allow-downloads allow-popups allow-same-origin" />;
@@ -113,11 +116,22 @@ function TextView({ shape, card }: { shape: CardShape; card: Card }) {
   );
 }
 
+/** A control card: the variable's slider or select, wherever it was placed. Drag it by its name. */
+function ControlView({ shape, card }: { shape: CardShape; card: Card }) {
+  const variable = useValue("variable", () => board.get()?.pages.find((p) => p.id === card.page)?.variables[card.control!], [card.page, card.control]);
+  return (
+    <HTMLContainer className="control-card" style={{ width: shape.props.w, height: shape.props.h }}>
+      {variable ? <Control page={card.page} name={card.control!} variable={variable} /> : <span className="card-failed">no variable {card.control}</span>}
+    </HTMLContainer>
+  );
+}
+
 function CardView({ shape }: { shape: CardShape }) {
   const { page, card: id } = shape.props;
   const state = useValue("card state", () => cardStates.get()[cardKey(page, id)], [page, id]);
   const card = useValue("card", () => findCard(page, id), [page, id]);
   if (card && card.text !== undefined) return <TextView shape={shape} card={card} />;
+  if (card && card.control !== undefined) return <ControlView shape={shape} card={card} />;
   const stop = (event: React.PointerEvent) => event.stopPropagation();
   const wheel = (event: React.WheelEvent) => {
     if (event.ctrlKey || event.metaKey) return;

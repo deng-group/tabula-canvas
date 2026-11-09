@@ -6,7 +6,9 @@ import { atom } from "tldraw";
 
 export type Variable = { type: "number"; min: number; max: number; step: number; value: number } | { type: "choice"; options: string[]; value: string };
 
-export type CardOutput = { image: string } | { html: string } | { table: { columns: string[]; rows: (string | number | null)[][] } };
+import type { ChartSpec } from "./Chart";
+
+export type CardOutput = { image: string } | { html: string } | { table: { columns: string[]; rows: (string | number | null)[][] } } | { chart: ChartSpec };
 
 export interface CardState {
   running: boolean;
@@ -27,6 +29,7 @@ export interface Card {
   depends: string[];
   bind: string[];
   text?: string;
+  control?: string;
   state: CardState;
 }
 
@@ -107,6 +110,13 @@ export const saveVariable = (page: string, name: string, value: number | string)
 
 export const addTextCard = (page: string, id: string, x: number, y: number, text: string) =>
   call("POST", `/api/pages/${page}/cards`, { id, x, y, w: 260, h: 90, text });
+
+export function addControl(page: string, name: string, at: { x: number; y: number }) {
+  const taken = new Set(board.get()?.pages.find((p) => p.id === page)?.cards.map((c) => c.id) ?? []);
+  let id = `control-${name}`;
+  for (let n = 2; taken.has(id); n++) id = `control-${name}-${n}`;
+  return call("POST", `/api/pages/${page}/cards`, { id, control: name, x: Math.round(at.x - 210), y: Math.round(at.y - 32), w: 420, h: 64 });
+}
 
 export const deleteCard = (page: string, card: string) => call("DELETE", `/api/pages/${page}/cards/${card}`);
 

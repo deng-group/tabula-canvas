@@ -1,0 +1,184 @@
+/**
+ * The left rail, as folio's: a pane over the canvas listing the board's pages, shut or open by the panel button in
+ * the top-left corner (remembered per browser), and as wide as its inner edge is dragged. A page is chosen by a click,
+ * renamed by a double-click, added at the foot. Under the pages, the current page's variables, each with a button to
+ * put its control on the canvas when it has none there.
+ */
+import { PanelLeft, Plus, SlidersHorizontal } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { useValue, type Editor } from "tldraw";
+import { addControl, addPage, board, renamePage, values } from "./model";
+
+const OPEN_KEY = "tabula.rail";
+const WIDTH_KEY = "tabula.rail.width";
+const MIN_W = 180;
+const MAX_W = 420;
+
+function stored(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function store(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    return;
+  }
+}
+
+function slug(title: string, taken: string[]): string {
+  let id = title.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "page";
+  for (let n = 2; taken.includes(id); n++) id = `${id.replace(/-\d+$/, "")}-${n}`;
+  return id;
+}
+
+function PageRow({ editor, id, title, cards, current }: { editor: Editor; id: string; title: string; cards: number; current: boolean }) {
+  const [renaming, setRenaming] = useState(false);
+  const [draft, setDraft] = useState(title);
+  const finish = () => {
+    setRenaming(false);
+    if (draft.trim() && draft.trim() !== title) void renamePage(id, draft.trim());
+  };
+  if (renaming)
+    return (
+      <input
+        className="rail-input"
+        autoFocus
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={finish}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") finish();
+          if (e.key === "Escape") setRenaming(false);
+        }}
+      />
+    );
+  return (
+    <button
+      className="rail-row"
+      aria-current={current ? "page" : undefined}
+      onClick={() => editor.setCurrentPage(`page:${id}` as never)}
+      onDoubleClick={() => {
+        setDraft(title);
+        setRenaming(true);
+      }}
+    >
+      <span className="rail-row-title">{title}</span>
+      <span className="rail-row-count">{cards}</span>
+    </button>
+  );
+}
+
+export function Rail({ editor }: { editor: Editor }) {
+  const [open, setOpen] = useState(() => stored(OPEN_KEY) !== "shut");
+  const [width, setWidth] = useState(() => Math.min(MAX_W, Math.max(MIN_W, Number(stored(WIDTH_KEY)) || 232)));
+  const [adding, setAdding] = useState(false);
+  const [title, setTitle] = useState("");
+  const loaded = useValue(board);
+  const currentPage = useValue("page", () => editor.getCurrentPageId().slice("page:".length), [editor]);
+  const held = useValue(values);
+  const dragging = useRef(false);
+  useEffect(() => {
+    document.documentElement.style.setProperty("--rail-w", `${open ? width : 0}px`);
+  }, [open, width]);
+  const toggle = () => {
+    store(OPEN_KEY, open ? "shut" : "open");
+    setOpen(!open);
+  };
+  const add = () => {
+    setAdding(false);
+    const name = title.trim();
+    setTitle("");
+    if (!name || !loaded) return;
+    const taken: string[] = [];
+    for (const page of loaded.pages) taken.push(page.id);
+    void addPage(slug(name, taken), name);
+  };
+  const resize = (event: React.PointerEvent) => {
+    dragging.current = true;
+    (event.target as HTMLElement).setPointerCapture(event.pointerId);
+    document.documentElement.dataset.resizing = "";
+  };
+  const page = loaded?.pages.find((p) => p.id === currentPage);
+  return (
+    <>
+      <button className={open ? "rail-toggle" : "rail-toggle shut pane"} aria-label={open ? "Hide pages" : "Show pages"} aria-expanded={open} onClick={toggle}>
+        <PanelLeft size={16} strokeWidth={1.75} />
+      </button>
+      <aside className="rail pane" style={{ width, transform: open ? "none" : `translateX(calc(-100% - 24px))`, visibility: open ? "visible" : "hidden" }} aria-label="Pages">
+        <header className="rail-head">
+          <span className="rail-board">{loaded?.title}</span>
+        </header>
+        <div className="rail-section">
+          <div className="rail-label">Pages</div>
+          {loaded?.pages.map((p) => (
+            <PageRow key={p.id} editor={editor} id={p.id} title={p.title} cards={p.cards.length} current={p.id === currentPage} />
+          ))}
+          {adding ? (
+            <input
+              className="rail-input"
+              autoFocus
+              placeholder="Page title"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              onBlur={add}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") add();
+                if (e.key === "Escape") {
+                  setTitle("");
+                  setAdding(false);
+                }
+              }}
+            />
+          ) : (
+            <button className="rail-row quiet" onClick={() => setAdding(true)}>
+              <Plus size={14} strokeWidth={1.75} />
+              <span className="rail-row-title">New page</span>
+            </button>
+          )}
+        </div>
+        {page && Object.keys(page.variables).length ? (
+          <div className="rail-section">
+            <div className="rail-label">Variables</div>
+            {Object.entries(page.variables).map(([name, variable]) => {
+              const placed = page.cards.some((c) => c.control === name);
+              return (
+                <div key={name} className="rail-var">
+                  <span className="rail-row-title">{name}</span>
+                  <span className="rail-var-value">{String(held[page.id]?.[name] ?? variable.value)}</span>
+                  {placed ? null : (
+                    <button className="icon-button small" aria-label={`Put the ${name} control on the canvas`} data-tip="Put its control on the canvas" onClick={() => void addControl(page.id, name, editor.getViewportPageBounds().center)}>
+                      <SlidersHorizontal size={14} strokeWidth={1.75} />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        ) : null}
+      </aside>
+      {open ? (
+        <div
+          className="rail-resizer"
+          style={{ left: `calc(12px + ${width}px - 4px)` }}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize the pages panel"
+          onPointerDown={resize}
+          onPointerMove={(event) => {
+            if (dragging.current) setWidth(Math.min(MAX_W, Math.max(MIN_W, event.clientX - 12)));
+          }}
+          onPointerUp={() => {
+            dragging.current = false;
+            delete document.documentElement.dataset.resizing;
+            store(WIDTH_KEY, String(width));
+          }}
+        />
+      ) : null}
+    </>
+  );
+}

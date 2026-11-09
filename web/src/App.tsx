@@ -9,8 +9,8 @@ import "tldraw/tldraw.css";
 import { CARD, CardShapeUtil, type CardShape } from "./CardShape";
 import { CommentLayer, CommentsPanel } from "./Comments";
 import { board, cardKey, cardStates, loadBoard, loadComments, problem, saveCard, setValue, TAB, type Board, type Card } from "./model";
-import { PageTabs, VariableBar } from "./Bars";
-import { fitCards, TextPlacer, Toolbar, ZoomControls } from "./Toolbar";
+import { Rail } from "./Rail";
+import { fitCards, TextPlacer, Toolbar } from "./Toolbar";
 
 function InFront() {
   return (
@@ -179,10 +179,8 @@ export function App() {
       </div>
       {editor && !SHOT_PAGE ? (
         <>
-          <PageTabs editor={editor} />
+          <Rail editor={editor} />
           <Toolbar editor={editor} />
-          <ZoomControls editor={editor} />
-          <VariableBar editor={editor} />
           <CommentsPanel editor={editor} />
         </>
       ) : null}

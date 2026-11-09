@@ -160,7 +160,8 @@ export class BoardStore {
     const file = parseRecord(cardFile, raw, `card ${cardId}`, "tabula card add --help");
     this.checkNames(file, page, cardId);
     const card: Card = { id: cardId, page: pageId, ...file };
-    if (card.text === undefined && script === null) throw new Refused(`card ${cardId} needs a script, or text for a text card`, `tabula card add ${cardId} --script <file.py> ..., or tabula text add ${cardId} --text "<words>" ...`);
+    if (card.text === undefined && card.control === undefined && script === null)
+      throw new Refused(`card ${cardId} needs a script, text for a text block, or a variable for a control`, `tabula card add ${cardId} --script <file.py> ..., tabula text add ${cardId} --text "<words>" ..., or tabula control add ${cardId} --var <name> ...`);
     mkdirSync(this.cardDir(pageId, cardId), { recursive: true });
     if (script !== null) writeAtomic(join(this.cardDir(pageId, cardId), card.script), script);
     this.writeCard(card);

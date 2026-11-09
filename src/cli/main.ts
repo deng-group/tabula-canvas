@@ -11,6 +11,9 @@ import { Refused } from "../core/board.js";
 import { BoardServer } from "../server/server.js";
 import { BoardStore, writeAtomic } from "../server/store.js";
 import { openOnDevice } from "./vscode.js";
+import { homedir } from "node:os";
+
+const MANUAL = fileURLToPath(new URL("../../skill/SKILL.md", import.meta.url));
 
 const HELP = `tabula: a canvas of live cards driven by page variables
 
@@ -22,8 +25,11 @@ const HELP = `tabula: a canvas of live cards driven by page variables
 
   tabula page add <id> --title <title>
   tabula page set <id> --title <title>
-  tabula var add <name> --number MIN,MAX[,STEP] --value V [--page P]
-  tabula var add <name> --choice A,B,C --value V [--page P]
+  tabula var add <name> --number MIN,MAX[,STEP] --value V [--page P] [--x X --y Y --w W --h H | --no-control]
+  tabula var add <name> --choice A,B,C --value V [--page P] [...]
+                                               a variable and its control (slider or select) as a card on the canvas;
+                                               without --x/--y the control goes below the page's cards
+  tabula control add <id> --var <name> --x X --y Y --w W --h H [--page P]   another control for a variable
   tabula var set <name> <value> [--page P]
   tabula card add <id> --script <file.py> --x X --y Y --w W --h H [--title T] [--depends a,b] [--bind c] [--timeout S] [--page P]
   tabula card set <id> [any card add option] [--page P]
@@ -36,6 +42,9 @@ const HELP = `tabula: a canvas of live cards driven by page variables
   tabula comment add --region X,Y,W,H --text <message> [--page P] [--as NAME]
   tabula comment reply <id> --text <message> [--as NAME]
   tabula watch [--once]                        one JSON line per comment or reply the user writes
+
+  tabula manual                                the agent manual (the skill), printed
+  tabula skill install [--claude|--agents|--dir DIR]   the manual as the skill \`tabula\` (default ~/.claude/skills/tabula)
 
 The board is --board <dir>, else $TABULA_BOARD, else the nearest folder above the working directory holding board.json.
 A card script reads {"variables", "page", "card", "out_dir", "board_dir"} on stdin, writes files into out_dir and prints
@@ -64,6 +73,11 @@ const OPTIONS = {
   text: { type: "string" },
   as: { type: "string" },
   once: { type: "boolean" },
+  var: { type: "string" },
+  "no-control": { type: "boolean" },
+  claude: { type: "boolean" },
+  agents: { type: "boolean" },
+  dir: { type: "string" },
   help: { type: "boolean" },
 } as const;
 
@@ -266,6 +280,18 @@ async function main(argv: string[]): Promise<void> {
     process.stdout.write(`made board ${dir}; next: tabula serve ${dir}\n`);
     return;
   }
+  if (verb === "manual") {
+    process.stdout.write(readFileSync(MANUAL, "utf8"));
+    return;
+  }
+  if (verb === "skill") {
+    if (sub !== "install") throw new Refused("skill takes install", "tabula skill install [--claude|--agents|--dir DIR]");
+    const base = values.dir ? resolve(values.dir) : join(homedir(), values.agents ? ".agents" : ".claude", "skills");
+    const folder = join(base, "tabula");
+    mkdirSync(folder, { recursive: true });
+    writeAtomic(join(folder, "SKILL.md"), readFileSync(MANUAL, "utf8"));
+    return print({ installed: join(folder, "SKILL.md") });
+  }
   if (verb === "serve") return serve(findBoard(values, sub), values);
   if (verb === "stop") return stop(findBoard(values, sub));
   const board = findBoard(values, verb === "open" ? sub : undefined);
@@ -294,7 +320,12 @@ async function main(argv: string[]): Promise<void> {
         if (parts[2]) variable.step = numberOf(parts[2], "number");
       } else if (values.choice) variable = { type: "choice", options: listOf(values.choice), value };
       else throw new Refused("a variable is --number MIN,MAX[,STEP] or --choice A,B,C", `tabula var add ${name} --number 0,20 --value 0`);
-      return print(await call(board, "POST", `/api/pages/${page}/variables`, { name, variable }));
+      const box: Record<string, number> = {};
+      for (const key of ["x", "y", "w", "h"] as const) {
+        const value = numberOf(values[key], key);
+        if (value !== undefined) box[key] = value;
+      }
+      return print(await call(board, "POST", `/api/pages/${page}/variables`, { name, variable, place: values["no-control"] ? false : box }));
     }
     if (sub === "set") {
       const raw = need(rest[1], "the value", `tabula var set ${name} <value>`);
@@ -324,6 +355,13 @@ async function main(argv: string[]): Promise<void> {
       return print(await call(board, "POST", `/api/pages/${page}/cards`, { id, ...fields }));
     }
     if (sub === "set") return print(await call(board, "PATCH", `/api/pages/${page}/cards/${id}`, { ...fields, from: "cli" }));
+  }
+  if (verb === "control" && sub === "add") {
+    const id = need(rest[0], "the control id", "tabula control add <id> --var <name> ...");
+    const page = await pageOf(board, values);
+    const fields = { ...cardFields({ ...values, text: undefined, script: undefined }), control: need(values.var, "--var", `tabula control add ${id} --var <name> ...`) };
+    for (const key of ["x", "y", "w", "h"]) need(fields[key as keyof typeof fields], `--${key}`, `tabula control add ${id} --var <name> --x 0 --y 0 --w 420 --h 64`);
+    return print(await call(board, "POST", `/api/pages/${page}/cards`, { id, ...fields }));
   }
   if (verb === "comments") {
     const all = (await call(board, "GET", "/api/comments")) as { status: string }[];

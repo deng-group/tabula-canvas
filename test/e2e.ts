@@ -38,6 +38,10 @@ writeFileSync(
   join(dir, "live.py"),
   `import json, os, sys\nr = json.load(sys.stdin)\nopen(os.path.join(r["out_dir"], "live.html"), "w").write('<body><b id="v">none</b><script>addEventListener("message", e => { if (e.data && e.data.board === "variables") document.getElementById("v").textContent = e.data.values.n })</script></body>')\nprint(json.dumps({"html": "live.html"}))\n`,
 );
+writeFileSync(
+  join(dir, "chart.py"),
+  `import json, os, sys\nr = json.load(sys.stdin)\nopen(os.path.join(r["board_dir"], "chart-runs.txt"), "a").write("run\\n")\nxs = list(range(21))\nprint(json.dumps({"chart": {"kind": "line", "x": {"label": "image", "data": xs}, "y": {"label": "energy"}, "series": [{"label": "band", "data": [x * x / 10 for x in xs]}], "lines": [{"x": {"$var": "n"}}]}}))\n`,
+);
 writeFileSync(join(dir, "broken.py"), `import sys\nsys.exit("this card is broken on purpose")\n`);
 
 const runStatus = spawnSync(TABULA, ["new", board, "--title", "E2E"], { encoding: "utf8" });
@@ -46,10 +50,11 @@ tabula("serve");
 const port = (JSON.parse(readFileSync(join(board, ".tabula", "server.json"), "utf8")) as { port: number; pid: number }).port;
 const base = `http://127.0.0.1:${port}`;
 tabula("page", "add", "main", "--title", "Main");
-tabula("var", "add", "n", "--number", "0,20,1", "--value", "0");
+tabula("var", "add", "n", "--number", "0,20,1", "--value", "0", "--x", "0", "--y", "360", "--w", "600", "--h", "64");
 tabula("card", "add", "table", "--script", join(dir, "table.py"), "--x", "0", "--y", "0", "--w", "300", "--h", "140", "--depends", "n");
 tabula("card", "add", "dot", "--script", join(dir, "svg.py"), "--x", "340", "--y", "0", "--w", "260", "--h", "160", "--depends", "n");
 tabula("card", "add", "live", "--script", join(dir, "live.py"), "--x", "0", "--y", "200", "--w", "300", "--h", "120", "--bind", "n");
+tabula("card", "add", "chart", "--title", "Chart", "--script", join(dir, "chart.py"), "--x", "640", "--y", "0", "--w", "420", "--h", "300");
 tabula("card", "add", "broken", "--script", join(dir, "broken.py"), "--x", "340", "--y", "200", "--w", "260", "--h", "120");
 
 const refused = spawnSync(TABULA, ["var", "set", "n", "99", "--board", board], { encoding: "utf8" });
@@ -70,6 +75,16 @@ try {
   await page.locator(".card-error").waitFor({ timeout: 20_000 });
   check("a failing card shows its error", ((await page.locator(".card-error").textContent()) ?? "").includes("broken on purpose"));
 
+  check("var add puts its control on the canvas as a card", existsSync(join(board, "pages", "main", "cards", "control-n", "card.json")));
+  await page.locator(".card-chart svg").first().waitFor({ timeout: 20_000 });
+  const lineAt = () => page.evaluate(() => {
+    const root = document.querySelector('[class*="ReferenceLine"]');
+    const mark = root?.querySelector("line, path");
+    return mark ? (mark.getAttribute("x1") ?? mark.getAttribute("d")) : null;
+  });
+  const lineBefore = await lineAt();
+  check("a chart card draws its series in the browser", (await page.locator(".card-chart svg path").count()) > 0 && lineBefore !== null, String(lineBefore));
+  const runsBefore = readFileSync(join(board, "chart-runs.txt"), "utf8").split("\n").length;
   const dotBefore = await page.locator(".card-image").getAttribute("src");
   const slider = page.locator("input[type=range]");
   await slider.focus();
@@ -78,6 +93,10 @@ try {
   check("a depends card reruns when the slider moves", true);
   await page.waitForFunction((before) => document.querySelector(".card-image")?.getAttribute("src") !== before, dotBefore, { timeout: 20_000 });
   check("an image card shows its new output", true);
+  const lineAfter = await lineAt();
+  check("the chart's reference line follows the slider", lineAfter !== null && lineAfter !== lineBefore, `${lineBefore} -> ${lineAfter}`);
+  const runsAfter = readFileSync(join(board, "chart-runs.txt"), "utf8").split("\n").length;
+  check("the chart script did not run again", runsAfter === runsBefore, `${runsBefore - 1} -> ${runsAfter - 1} runs`);
   const live = await page.frameLocator("iframe.card-frame").locator("#v").textContent();
   check("a bind card receives the value without a rerun", live === "7", `got ${live}`);
 
@@ -113,7 +132,7 @@ try {
 
   await page.keyboard.press("t");
   const free = (await page.locator(".text-capture").boundingBox())!;
-  const empty = await page.evaluate(() => (window as unknown as { __TABULA_EDITOR__: { pageToScreen(p: { x: number; y: number }): { x: number; y: number } } }).__TABULA_EDITOR__.pageToScreen({ x: 640, y: 40 }));
+  const empty = await page.evaluate(() => (window as unknown as { __TABULA_EDITOR__: { pageToScreen(p: { x: number; y: number }): { x: number; y: number } } }).__TABULA_EDITOR__.pageToScreen({ x: 20, y: 470 }));
   await page.mouse.click(empty.x, empty.y);
   await page.waitForFunction(() => document.activeElement?.classList.contains("text-edit"), null, { timeout: 10_000 });
   await page.keyboard.type("Notes on the band");
@@ -137,12 +156,25 @@ try {
   await page.waitForFunction(() => ![...document.querySelectorAll(".card-title")].some((t) => t.textContent?.includes("broken")), null, { timeout: 10_000 });
   check("Delete removes the selected card from the board", !existsSync(join(board, "pages", "main", "cards", "broken")));
 
+  await page.getByRole("button", { name: "Hide pages" }).click();
+  await page.waitForTimeout(400);
+  check("the pages panel collapses", !(await page.locator(".rail").isVisible()));
+  await page.getByRole("button", { name: "Show pages" }).click();
+  await page.waitForTimeout(400);
+  await page.getByRole("button", { name: "New page" }).click();
+  await page.locator(".rail-input").fill("Second");
+  await page.keyboard.press("Enter");
+  await page.locator(".rail-row", { hasText: "Second" }).waitFor({ timeout: 10_000 });
+  check("a page added in the panel is on the board", JSON.parse(readFileSync(join(board, "board.json"), "utf8")).pages.includes("second"));
+  await page.locator(".rail-row", { hasText: "Main" }).click();
+  await page.waitForTimeout(300);
+
   await page.getByRole("button", { name: "Comment", exact: true }).click();
   const canvas = page.locator(".comment-capture");
   const area = (await canvas.boundingBox())!;
-  await page.mouse.move(area.x + 200, area.y + 150);
+  await page.mouse.move(area.x + 320, area.y + 150);
   await page.mouse.down();
-  await page.mouse.move(area.x + 700, area.y + 400, { steps: 8 });
+  await page.mouse.move(area.x + 820, area.y + 400, { steps: 8 });
   await page.mouse.up();
   await page.locator(".composer textarea").fill("is this right?");
   await page.keyboard.press("Enter");

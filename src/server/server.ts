@@ -98,7 +98,16 @@ export class BoardServer {
       return updated;
     });
     this.route("POST", "/api/pages/([^/]+)/variables", (_req, [page], body) => {
-      const updated = this.store.addVariable(page!, text(body.name, "name", "tabula var add <name> ..."), body.variable);
+      const name = text(body.name, "name", "tabula var add <name> ...");
+      const updated = this.store.addVariable(page!, name, body.variable);
+      if (body.place !== false) {
+        const box = (body.place && typeof body.place === "object" ? body.place : {}) as Record<string, number>;
+        const free = this.freeSpot(page!);
+        const taken = new Set(this.store.cardsOf(page!).map((c) => c.id));
+        let id = `control-${name}`;
+        for (let n = 2; taken.has(id); n++) id = `control-${name}-${n}`;
+        this.store.addCard(page!, id, { x: box.x ?? free.x, y: box.y ?? free.y, w: box.w ?? 420, h: box.h ?? 64, control: name }, null);
+      }
       this.emit({ type: "board" });
       return updated;
     });
@@ -169,6 +178,17 @@ export class BoardServer {
       }
       return { loaded: false };
     });
+  }
+
+  /** Below every card on the page, at the left edge of the leftmost one: where a new control goes when none is given. */
+  private freeSpot(page: string): { x: number; y: number } {
+    let left = Infinity;
+    let bottom = -Infinity;
+    for (const card of this.store.cardsOf(page)) {
+      left = Math.min(left, card.x);
+      bottom = Math.max(bottom, card.y + card.h);
+    }
+    return Number.isFinite(left) ? { x: left, y: bottom + 32 } : { x: 0, y: 0 };
   }
 
   /** A fresh loopback port that relays bytes to this server, for a VS Code forward no earlier open has spoiled. */
