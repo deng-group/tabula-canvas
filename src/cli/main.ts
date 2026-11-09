@@ -17,6 +17,7 @@ const MANUAL = fileURLToPath(new URL("../../skill/SKILL.md", import.meta.url));
 
 const HELP = `tabula: a canvas of live cards driven by page variables
 
+  tabula                                       the same as tabula home; tabula --help prints this
   tabula home [dir]                            serve the default workspace (\$TABULA_HOME, else ~/tabula-boards) and open its home page
   tabula init [dir] [--title NAME]             make a workspace: a folder of boards, sorted into projects
   tabula new --title <title> [--into PROJECT]  a new board in the workspace (its server running)
@@ -374,8 +375,12 @@ async function watch(board: string, once: boolean): Promise<void> {
 async function main(argv: string[]): Promise<void> {
   const { values, positionals } = parse(argv);
   const [verb, sub, ...rest] = positionals;
-  if (!verb || values.help) {
+  if (values.help) {
     process.stdout.write(HELP);
+    return;
+  }
+  if (!verb) {
+    await serve(homeWorkspace(), { ...values, open: true });
     return;
   }
   if (verb === "new") {
