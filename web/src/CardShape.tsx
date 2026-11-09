@@ -65,7 +65,9 @@ function Output({ output, base, bound, page }: { output: CardOutput; base: strin
 
 /**
  * Whether a wheel turn over a card should scroll something inside it rather than move the canvas: true when some
- * element between the target and the card body can still scroll in the wheel's direction. The listener is native and
+ * element between the target and the card body can still scroll in the wheel's direction. A wheel from an HTML card's
+ * frame never moves the canvas: a browser hands the page a scroll the frame left alone (Safari does, and a viewer
+ * that is not focused, such as cavitas in a frame, leaves plain scrolls alone), and the frame's area is the frame's. The listener is native and
  * on the card body, so it runs before tldraw's own wheel handler on the canvas, which would cancel the scroll.
  */
 function scrollsInside(target: HTMLElement, body: HTMLElement, dx: number, dy: number): boolean {
@@ -154,6 +156,7 @@ function CardView({ shape }: { shape: CardShape }) {
     const element = body.current;
     if (!element) return;
     const onWheel = (event: WheelEvent) => {
+      if (event.target instanceof HTMLIFrameElement) return event.stopPropagation();
       if (event.ctrlKey || event.metaKey) return;
       if (scrollsInside(event.target as HTMLElement, element, event.deltaX, event.deltaY)) event.stopPropagation();
     };

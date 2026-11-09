@@ -162,6 +162,15 @@ try {
   await page.waitForTimeout(300);
   const panAfter = await camera();
   check("a two-finger scroll over a card pans the canvas", panAfter.y !== panBefore.y && panAfter.z === panBefore.z, `y ${panBefore.y} -> ${panAfter.y}`);
+  const frameBefore = await camera();
+  await page.evaluate(() => {
+    const frame = document.querySelector("[data-card=drag] iframe")!;
+    for (let i = 0; i < 5; i++) frame.dispatchEvent(new WheelEvent("wheel", { deltaY: 40, bubbles: true, cancelable: true }));
+    for (let i = 0; i < 5; i++) frame.dispatchEvent(new WheelEvent("wheel", { deltaY: -3, ctrlKey: true, bubbles: true, cancelable: true }));
+  });
+  await page.waitForTimeout(300);
+  const frameAfter = await camera();
+  check("a scroll or pinch a frame passes on does not move the canvas", frameAfter.y === frameBefore.y && frameAfter.z === frameBefore.z, `${JSON.stringify(frameBefore)} -> ${JSON.stringify(frameAfter)}`);
   await page.keyboard.down("Control");
   await page.mouse.wheel(0, -60);
   await page.keyboard.up("Control");
