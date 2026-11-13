@@ -300,6 +300,26 @@ function wheelAlwaysMovesBoard(editor: Editor): () => void {
   return () => removeEventListener("wheel", onWheel, { capture: true });
 }
 
+/**
+ * tldraw writes the zoom into a CSS variable on its container at every step of a zoom, and the browser then restyles
+ * every element of every card (measured: 4.4 ms a step on a board of Markdown and math, most of a frame). The variable
+ * only sizes tldraw's own handles and outlines, so it is written once the zoom has settled for 120 ms.
+ */
+function settleZoomVariable(editor: Editor): () => void {
+  const style = editor.getContainer().style;
+  const set = style.setProperty.bind(style);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  style.setProperty = (name: string, value: string | null, priority?: string) => {
+    if (name !== "--tl-zoom") return set(name, value, priority);
+    clearTimeout(timer);
+    timer = setTimeout(() => set(name, value, priority), 120);
+  };
+  return () => {
+    clearTimeout(timer);
+    style.setProperty = set;
+  };
+}
+
 /** Keep the page and camera for this tab, and the page in the address, so a reload or a shared address comes back here. */
 function keepView(editor: Editor): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -386,7 +406,7 @@ export function App() {
     let stopped = false;
     if (READ_ONLY) editor.updateInstanceState({ isReadonly: true });
     alignWhileDragging(editor);
-    const stops = [keepCardsInSync(editor), listen(editor), releaseActiveCard(), wheelAlwaysMovesBoard(editor), ...(READ_ONLY ? [] : [takeContent(editor)])];
+    const stops = [settleZoomVariable(editor), keepCardsInSync(editor), listen(editor), releaseActiveCard(), wheelAlwaysMovesBoard(editor), ...(READ_ONLY ? [] : [takeContent(editor)])];
     void loadBoard().then((loaded) => {
       if (stopped) return;
       mirror(editor, loaded);
