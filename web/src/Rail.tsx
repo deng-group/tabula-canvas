@@ -36,7 +36,7 @@ function slug(title: string, taken: string[]): string {
   return id;
 }
 
-function PageRow({ editor, id, title, cards, current }: { editor: Editor; id: string; title: string; cards: number; current: boolean }) {
+function PageRow({ editor, id, title, current }: { editor: Editor; id: string; title: string; current: boolean }) {
   const [renaming, setRenaming] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [draft, setDraft] = useState(title);
@@ -75,7 +75,6 @@ function PageRow({ editor, id, title, cards, current }: { editor: Editor; id: st
         }}
       >
         <span className="rail-row-title">{title}</span>
-        <span className="rail-row-count">{cards}</span>
       </button>
       {READ_ONLY ? null : confirming ? (
         <span className="confirm" role="group" aria-label={`Delete the page ${title}?`}>
@@ -138,7 +137,7 @@ export function Rail({ editor }: { editor: Editor }) {
         <div className="rail-section">
           <div className="rail-label">Pages</div>
           {loaded?.pages.map((p) => (
-            <PageRow key={p.id} editor={editor} id={p.id} title={p.title} cards={p.cards.length} current={p.id === currentPage} />
+            <PageRow key={p.id} editor={editor} id={p.id} title={p.title} current={p.id === currentPage} />
           ))}
           {READ_ONLY ? null : adding ? (
             <input
