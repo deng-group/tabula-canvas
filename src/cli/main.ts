@@ -44,12 +44,44 @@ const HELP = `tabula: a canvas of live cards driven by page variables
                                                without --x/--y the control goes below the page's cards
   tabula control add <id> --var <name> --x X --y Y --w W --h H [--page P]   another control for a variable
   tabula var set <name> <value> [--page P]
-  tabula card add <id> --script <file.py> --x X --y Y --w W --h H [--title T] [--depends a,b] [--bind c] [--timeout S] [--page P]
-  tabula card set <id> [any card add option] [--page P]
-  tabula text add <id> --text <words> --x X --y Y --w W --h H [--page P]   a text block
-  tabula text set <id> --text <words> [--page P]
-  tabula card rm <id> [--page P]                text blocks too
+  tabula card add <id> --script <file.py> | --html <file.html> [placing] [--w W] [--h H] [--title T] [--depends a,b] [--bind c] [--timeout S]
+                 [--collapsed] [--fixed] [--link TARGET] [--page P]
+                                               a card takes the height of its output (HTML, table, image) and the cards
+                                               below it move to keep their gaps; --fixed keeps --h; --collapsed shows the
+                                               title alone and opens the output over the cards around it on a click
+  tabula card set <id> [any card add option, --no-collapsed, --no-fixed] [--page P]
+  tabula text add <id> --text <markdown> | --file notes.md [placing] [--w W] [--link TARGET] [--page P]
+                                               a text block in Markdown: lists, headings, tables, code, $math$,
+                                               citations in any form ([@doi:..], bare DOIs, arXiv:, pmid:, [@pb:..])
+  tabula text set <id> --text <markdown> [--page P]
+  tabula embed add <id> --url <address> | --file <path> [placing] [--w W] [--h H] [--title T] [--page P]
+                                               a PDF, a YouTube video or any page in a frame, with no script
+  tabula embed set <id> [any embed add option] [--page P]
+  tabula button add <id> --label <words> --link TARGET [placing] [--w W --h H] [--page P]
+                                               a button that goes to its link in one click
+  tabula button set <id> [any button add option] [--page P]
+  tabula paper add <id> --cite <DOI | arXiv:.. | pmid:.. | isbn:.. | pb:<paperbank id> | BibTeX key> [--collapsed]
+  tabula section add <id> --title T --x X --y Y --w W --h H   a titled region behind cards; moving it moves them
+  tabula card rm <id> [--page P]               any card; it goes to the trash
+  tabula card restore <id> [--page P]          bring the last trashed card of that id back
+  tabula trash | trash restore <name>          what is in the trash, and bring one back
   tabula card run <id> [--page P]              run again, ignoring the cache
+  Placing: --below <card> | --right-of <card> | --stack <name> [--gap G] | --x X --y Y; without any, below every card.
+  --step N gives a reading order (the arrow keys walk it); --html <file.html> makes a static card that follows its file.
+
+  tabula apply plan.json [--prune]             make or change pages, variables, stacks, cards and arrows in one call
+  tabula outline                               one line per card: id, kind, box, stack, step, link, state
+  tabula check [--json]                        overlaps, cut-off content, broken links, failed cards, missing files and
+                                               unresolved citations, each with its fix; exit 1 if any
+  tabula shot [--page P] [--card C]            a PNG of the page or one card, as the browser shows it
+  tabula stack set <name> <a,b,c> [--gap G] | stack rm <name>   a column of cards, kept in line as they grow
+  tabula arrange <a,b,c> [--columns N]         deal cards into N columns, each card into the shortest
+  tabula arrow add <from> <to> [--title label] | arrow rm <id>
+  tabula search "<words>"                      cards of every board of the workspace by their words
+  tabula refs [--format bibtex|ris]            every citation on the board, as BibTeX or RIS
+
+  A link (--link, on any card) is https://..., <page>, <page>/<card>, <board token>, <board token>/<page> or
+  <board token>/<page>/<card>; the card shows a link icon beside its title that goes there.
 
   tabula comments [--open]                     every comment, or with --open the Queue: those waiting for an agent, top first
   tabula comment add [--region X,Y,W,H] --text <message> [--page P] [--as NAME]   no region: on the whole page
@@ -95,6 +127,24 @@ const OPTIONS = {
   agents: { type: "boolean" },
   dir: { type: "string" },
   help: { type: "boolean" },
+  link: { type: "string" },
+  collapsed: { type: "boolean" },
+  fixed: { type: "boolean" },
+  label: { type: "string" },
+  url: { type: "string" },
+  file: { type: "string" },
+  html: { type: "string" },
+  below: { type: "string" },
+  "right-of": { type: "string" },
+  stack: { type: "string" },
+  gap: { type: "string" },
+  step: { type: "string" },
+  cite: { type: "string" },
+  columns: { type: "string" },
+  prune: { type: "boolean" },
+  format: { type: "string" },
+  card: { type: "string" },
+  json: { type: "boolean" },
 } as const;
 
 type Values = ReturnType<typeof parse>["values"];
@@ -113,7 +163,7 @@ function joinNegatives(args: string[]): string[] {
 }
 
 function parse(args: string[]) {
-  return parseArgs({ args: joinNegatives(args), options: OPTIONS, allowPositionals: true, strict: true });
+  return parseArgs({ args: joinNegatives(args), options: OPTIONS, allowPositionals: true, allowNegative: true, strict: true });
 }
 
 /** The board folder at or above `from`, or null. */
@@ -244,6 +294,28 @@ function cardFields(values: Values): Record<string, unknown> {
     if (value !== undefined) fields[key] = value;
   }
   if (values.title !== undefined) fields.title = values.title;
+  if (values.link !== undefined) fields.link = values.link || null;
+  if (values.below !== undefined) fields.below = values.below;
+  if (values["right-of"] !== undefined) fields.rightOf = values["right-of"];
+  if (values.stack !== undefined) fields.stack = values.stack || null;
+  const gap = numberOf(values.gap, "gap");
+  if (gap !== undefined) fields.gap = gap;
+  const step = numberOf(values.step, "step");
+  if (step !== undefined) fields.step = step;
+  if (values.cite !== undefined) fields.cite = values.cite;
+  if (values.html !== undefined) {
+    if (!existsSync(values.html)) throw new Refused(`no file ${values.html}`, "--html <path to an existing .html file>");
+    fields.embed = resolve(values.html);
+  }
+  if (values.collapsed !== undefined) fields.collapsed = values.collapsed;
+  if (values.fixed !== undefined) fields.fixed = values.fixed;
+  if (values.label !== undefined) fields.button = values.label;
+  if (values.url !== undefined && values.file !== undefined) throw new Refused("an embed is --url or --file, not both", "--url https://... or --file <path>");
+  if (values.url !== undefined) fields.embed = values.url;
+  if (values.file !== undefined) {
+    if (!existsSync(values.file)) throw new Refused(`no file ${values.file}`, "--file <path to an existing file>");
+    fields.embed = resolve(values.file);
+  }
   const depends = listOf(values.depends);
   if (depends) fields.depends = depends;
   const bind = listOf(values.bind);
@@ -491,23 +563,118 @@ async function main(argv: string[]): Promise<void> {
     const page = await pageOf(board, values);
     if (sub === "add") {
       const fields = cardFields(values);
-      for (const key of ["script", "x", "y", "w", "h"]) need(fields[key], `--${key}`, `tabula card add ${id} --script <file.py> --x 0 --y 0 --w 400 --h 300`);
+      if (fields.script === undefined && fields.embed === undefined) throw new Refused("a card needs --script <file.py> or --html <file.html>", `tabula card add ${id} --script <file.py> [--below <card> | --stack <name> | --x X --y Y] [--w W]`);
       return print(await call(board, "POST", `/api/pages/${page}/cards`, { id, ...fields }));
     }
     if (sub === "set") return print(await call(board, "PATCH", `/api/pages/${page}/cards/${id}`, { ...cardFields(values), from: "cli" }));
     if (sub === "rm") return print(await call(board, "DELETE", `/api/pages/${page}/cards/${id}`));
     if (sub === "run") return print(await call(board, "POST", `/api/pages/${page}/cards/${id}/run`, {}));
+    if (sub === "restore") return print(await call(board, "POST", "/api/trash/restore", { card: id, page: values.page }));
   }
   if (verb === "text") {
-    const id = need(rest[0], "the text block id", `tabula text ${sub ?? "add"} <id> --text <words>`);
+    const id = need(rest[0], "the text block id", `tabula text ${sub ?? "add"} <id> --text <markdown>`);
     const page = await pageOf(board, values);
-    const words = need(values.text, "--text", `tabula text ${sub} ${id} --text "<words>"`);
-    const fields = { ...cardFields({ ...values, text: undefined, script: undefined }), text: words };
-    if (sub === "add") {
-      for (const key of ["x", "y", "w", "h"]) need(fields[key as keyof typeof fields], `--${key}`, `tabula text add ${id} --text "<words>" --x 0 --y 0 --w 240 --h 80`);
-      return print(await call(board, "POST", `/api/pages/${page}/cards`, { id, ...fields }));
-    }
+    const fields: Record<string, unknown> = cardFields({ ...values, text: undefined, script: undefined, file: undefined });
+    if (values.file !== undefined) {
+      if (!existsSync(values.file)) throw new Refused(`no file ${values.file}`, "--file <path to an existing Markdown file>");
+      fields.source = resolve(values.file);
+      fields.text = "";
+    } else fields.text = need(values.text, "--text or --file", `tabula text ${sub} ${id} --text "<markdown>" | --file notes.md`);
+    if (sub === "add") return print(await call(board, "POST", `/api/pages/${page}/cards`, { id, h: 40, ...fields }));
     if (sub === "set") return print(await call(board, "PATCH", `/api/pages/${page}/cards/${id}`, { ...fields, from: "cli" }));
+  }
+  if (verb === "embed" || verb === "button" || verb === "section" || verb === "paper") {
+    const id = need(rest[0], `the ${verb} id`, `tabula ${verb} ${sub ?? "add"} <id> ...`);
+    const page = await pageOf(board, values);
+    const fields = cardFields({ ...values, text: undefined, script: undefined });
+    if (sub === "set") return print(await call(board, "PATCH", `/api/pages/${page}/cards/${id}`, { ...fields, from: "cli" }));
+    if (sub !== "add") throw new Refused(`${verb} takes add or set`, `tabula ${verb} add ${id} ...`);
+    if (verb === "embed") {
+      const embed = need(fields.embed as string | undefined, "--url or --file", `tabula embed add ${id} --url <address> | --file <path> [--w 640]`);
+      const w = (fields.w as number | undefined) ?? 640;
+      const youtube = /youtu\.?be/.test(embed);
+      const pdf = /\.pdf$/i.test(embed);
+      const h = youtube ? Math.round((w * 9) / 16) + 28 : pdf ? Math.round(w * 1.3) + 28 : 240;
+      return print(await call(board, "POST", `/api/pages/${page}/cards`, { id, w, h, ...(pdf ? { fixed: true } : {}), ...fields }));
+    }
+    if (verb === "button") {
+      need(fields.button, "--label", `tabula button add ${id} --label <words> --link <target>`);
+      need(fields.link, "--link", `tabula button add ${id} --label <words> --link <target>`);
+      return print(await call(board, "POST", `/api/pages/${page}/cards`, { id, w: 180, h: 44, fixed: true, ...fields }));
+    }
+    if (verb === "section") {
+      need(fields.title, "--title", `tabula section add ${id} --title <title> --x X --y Y --w W --h H`);
+      for (const key of ["x", "y", "w", "h"]) need(fields[key], `--${key}`, `tabula section add ${id} --title <title> --x X --y Y --w W --h H`);
+      return print(await call(board, "POST", `/api/pages/${page}/cards`, { id, section: true, fixed: true, ...fields }));
+    }
+    need(fields.cite, "--cite", `tabula paper add ${id} --cite <DOI | arXiv:... | pmid:... | isbn:... | pb:<paperbank id> | BibTeX key>`);
+    return print(await call(board, "POST", `/api/pages/${page}/cards`, { id, w: 420, h: 120, ...fields }));
+  }
+  if (verb === "stack") {
+    const name = need(rest[0], "the stack name", "tabula stack set <name> <card,card,...> [--gap G]");
+    const page = await pageOf(board, values);
+    if (sub === "set") return print(await call(board, "POST", `/api/pages/${page}/stacks/${name}`, { cards: listOf(rest[1]) ?? [], ...(values.gap ? { gap: numberOf(values.gap, "gap") } : {}) }));
+    if (sub === "rm") return print(await call(board, "DELETE", `/api/pages/${page}/stacks/${name}`));
+  }
+  if (verb === "arrange") {
+    const page = await pageOf(board, values);
+    return print(await call(board, "POST", `/api/pages/${page}/arrange`, { cards: listOf(rest[0] ?? sub) ?? [], columns: numberOf(values.columns, "columns") ?? 3, ...(values.gap ? { gap: numberOf(values.gap, "gap") } : {}) }));
+  }
+  if (verb === "arrow") {
+    const page = await pageOf(board, values);
+    if (sub === "add") return print(await call(board, "POST", `/api/pages/${page}/arrows`, { from: need(rest[0], "the from card", "tabula arrow add <from> <to> [--title label]"), to: need(rest[1], "the to card", "tabula arrow add <from> <to>"), ...(values.title ? { label: values.title } : {}) }));
+    if (sub === "rm") return print(await call(board, "DELETE", `/api/pages/${page}/arrows/${need(rest[0], "the arrow id", "tabula outline  # lists the arrows")}`));
+  }
+  if (verb === "trash") {
+    if (sub === "restore") return print(await call(board, "POST", "/api/trash/restore", { kept: need(rest[0], "the trashed name", "tabula trash  # lists them") }));
+    return print(await call(board, "GET", "/api/trash"));
+  }
+  if (verb === "outline") {
+    process.stdout.write(((await call(board, "GET", "/api/outline")) as { outline: string }).outline);
+    return;
+  }
+  if (verb === "check") {
+    const problems = (await call(board, "GET", "/api/check")) as { kind: string; page: string; card: string; message: string; fix: string }[];
+    if (values.json) return print(problems);
+    if (!problems.length) process.stdout.write("no problems\n");
+    for (const problem of problems) process.stdout.write(`${problem.kind.padEnd(12)} ${problem.page}/${problem.card}: ${problem.message}\n             fix: ${problem.fix}\n`);
+    process.exitCode = problems.length ? 1 : 0;
+    return;
+  }
+  if (verb === "shot") {
+    const page = await pageOf(board, values);
+    return print(await call(board, "POST", "/api/shot", { page, ...(values.card ? { card: values.card } : {}) }));
+  }
+  if (verb === "refs") {
+    const answer = (await call(board, "POST", "/api/refs", { format: values.format === "ris" ? "ris" : "bibtex" })) as { text: string };
+    process.stdout.write(answer.text.endsWith("\n") ? answer.text : `${answer.text}\n`);
+    return;
+  }
+  if (verb === "search") return print(await workspaceCall(servedRoot(board), "POST", "/api/search", { query: need(sub, "the words", 'tabula search "<words>"') }));
+  if (verb === "apply") {
+    const file = need(sub, "the plan file", "tabula apply plan.json [--prune]");
+    const plan = JSON.parse(readFileSync(file, "utf8")) as { pages?: { cards?: Record<string, unknown>[] }[]; prune?: boolean };
+    const here = dirname(resolve(file));
+    for (const page of plan.pages ?? [])
+      for (const card of page.cards ?? []) {
+        for (const key of ["script", "html", "file", "source"]) {
+          if (typeof card[key] !== "string" || /^https?:\/\//.test(card[key] as string)) continue;
+          const path = resolve(here, card[key] as string);
+          if (!existsSync(path)) throw new Refused(`card ${String(card.id)}: no file ${path}`, "paths in a plan are relative to the plan file");
+          if (key === "script") card.script = readFileSync(path, "utf8");
+          else if (key === "source") card.source = path;
+          else {
+            card.embed = path;
+            delete card[key];
+          }
+        }
+        if (typeof card.url === "string") {
+          card.embed = card.url;
+          delete card.url;
+        }
+        if (card.source !== undefined && card.text === undefined) card.text = "";
+      }
+    return print(await call(board, "POST", "/api/apply", { ...plan, prune: values.prune ?? plan.prune ?? false }));
   }
   if (verb === "control" && sub === "add") {
     const id = need(rest[0], "the control id", "tabula control add <id> --var <name> ...");

@@ -48,6 +48,7 @@ writeFileSync(
   join(dir, "drag.py"),
   `import json, os, sys\nr = json.load(sys.stdin)\nopen(os.path.join(r["out_dir"], "drag.html"), "w").write('<body style="margin:0;height:100vh"><b id="moves">0</b><script>let n = 0; addEventListener("pointermove", e => { if (e.buttons) document.getElementById("moves").textContent = ++n })</script></body>')\nprint(json.dumps({"html": "drag.html"}))\n`,
 );
+writeFileSync(join(dir, "tall.py"), `import json, os, sys\nr = json.load(sys.stdin)\nopen(os.path.join(r["out_dir"], "t.html"), "w").write('<body style="margin:8px">' + "".join(f"<p>line {i}</p>" for i in range(20)) + '</body>')\nprint(json.dumps({"html": "t.html"}))\n`);
 writeFileSync(join(dir, "broken.py"), `import sys\nsys.exit("this card is broken on purpose")\n`);
 
 const runStatus = spawnSync(TABULA, ["new", board, "--title", "E2E"], { encoding: "utf8" });
@@ -63,7 +64,7 @@ tabula("card", "add", "table", "--script", join(dir, "table.py"), "--x", "0", "-
 tabula("card", "add", "dot", "--script", join(dir, "svg.py"), "--x", "340", "--y", "0", "--w", "260", "--h", "160", "--depends", "n");
 tabula("card", "add", "live", "--script", join(dir, "live.py"), "--x", "0", "--y", "200", "--w", "300", "--h", "120", "--bind", "n");
 tabula("card", "add", "chart", "--title", "Chart", "--script", join(dir, "chart.py"), "--x", "640", "--y", "0", "--w", "420", "--h", "300");
-tabula("card", "add", "long", "--title", "Long table", "--script", join(dir, "long.py"), "--x", "1100", "--y", "0", "--w", "300", "--h", "260");
+tabula("card", "add", "long", "--title", "Long table", "--script", join(dir, "long.py"), "--x", "1100", "--y", "0", "--w", "300", "--h", "260", "--fixed");
 tabula("card", "add", "drag", "--title", "Drag", "--script", join(dir, "drag.py"), "--x", "1100", "--y", "300", "--w", "300", "--h", "200");
 tabula("card", "add", "broken", "--script", join(dir, "broken.py"), "--x", "340", "--y", "560", "--w", "260", "--h", "120");
 
@@ -122,14 +123,21 @@ try {
 
   const cameraNow = () => page.evaluate(() => (window as unknown as { __TABULA_EDITOR__: { getCamera(): { x: number; y: number; z: number } } }).__TABULA_EDITOR__.getCamera());
   await page.locator("[data-card=long] .card-title").waitFor({ timeout: 20_000 });
-  const longBody = (await page.locator("[data-card=long] .card-table").boundingBox())!;
+  const longBody = (await page.locator("[data-card=long] .card-table-wrap").boundingBox())!;
   await page.mouse.move(longBody.x + longBody.width / 2, longBody.y + longBody.height / 2);
   const camBefore = await cameraNow();
   await page.mouse.wheel(0, 200);
   await page.waitForTimeout(400);
-  const scrolled = await page.locator("[data-card=long] .card-table").evaluate((el) => el.scrollTop);
   const camAfter = await cameraNow();
-  check("a two-finger scroll over a long table scrolls the table, not the canvas", scrolled > 0 && camAfter.y === camBefore.y, `scrollTop ${scrolled}, camera y ${camBefore.y} -> ${camAfter.y}`);
+  const scrolledBefore = await page.locator("[data-card=long] .card-table-wrap").evaluate((el) => el.scrollTop);
+  check("a two-finger scroll over a card moves the canvas, not the card", camAfter.y !== camBefore.y && scrolledBefore === 0, `camera y ${camBefore.y} -> ${camAfter.y}, scrollTop ${scrolledBefore}`);
+  const longNow = (await page.locator("[data-card=long] .card-table-wrap").boundingBox())!;
+  await page.mouse.click(longNow.x + longNow.width / 2, longNow.y + 40);
+  await page.mouse.wheel(0, 200);
+  await page.waitForTimeout(400);
+  const scrolled = await page.locator("[data-card=long] .card-table-wrap").evaluate((el) => el.scrollTop);
+  check("after a click into the card, the scroll is the card's", scrolled > 0 && (await page.locator("[data-card=long].active").count()) === 1, `scrollTop ${scrolled}`);
+  await page.keyboard.press("Escape");
   const dragFrame = page.frameLocator("[data-card=drag] iframe");
   await dragFrame.locator("#moves").waitFor({ timeout: 20_000 });
   const dragBox = (await page.locator("[data-card=drag] iframe").boundingBox())!;
@@ -162,20 +170,22 @@ try {
   await page.waitForTimeout(300);
   const panAfter = await camera();
   check("a two-finger scroll over a card pans the canvas", panAfter.y !== panBefore.y && panAfter.z === panBefore.z, `y ${panBefore.y} -> ${panAfter.y}`);
+  await page.getByRole("button", { name: "Fit all cards" }).click();
+  await page.waitForTimeout(400);
   const frameBefore = await camera();
-  await page.evaluate(() => {
-    const frame = document.querySelector("[data-card=drag] iframe")!;
-    for (let i = 0; i < 5; i++) frame.dispatchEvent(new WheelEvent("wheel", { deltaY: 40, bubbles: true, cancelable: true }));
-    for (let i = 0; i < 5; i++) frame.dispatchEvent(new WheelEvent("wheel", { deltaY: -3, ctrlKey: true, bubbles: true, cancelable: true }));
-  });
+  const dragNow = (await page.locator("[data-card=drag] iframe").boundingBox())!;
+  await page.mouse.move(dragNow.x + dragNow.width / 2, dragNow.y + dragNow.height / 2);
+  await page.mouse.wheel(0, 120);
   await page.waitForTimeout(300);
   const frameAfter = await camera();
-  check("a scroll or pinch a frame passes on does not move the canvas", frameAfter.y === frameBefore.y && frameAfter.z === frameBefore.z, `${JSON.stringify(frameBefore)} -> ${JSON.stringify(frameAfter)}`);
+  check("a scroll over an HTML card's frame moves the canvas", frameAfter.y !== frameBefore.y, `${JSON.stringify(frameBefore)} -> ${JSON.stringify(frameAfter)}`);
+  check("the browser page never scrolls", (await page.evaluate(() => scrollY + scrollX)) === 0);
+  const pinchFrom = (await camera()).z;
   await page.keyboard.down("Control");
   await page.mouse.wheel(0, -60);
   await page.keyboard.up("Control");
   await page.waitForTimeout(300);
-  check("a pinch (ctrl + wheel) zooms the canvas", (await camera()).z > panAfter.z, `${panAfter.z} -> ${(await camera()).z}`);
+  check("a pinch (ctrl + wheel) zooms the canvas", (await camera()).z > pinchFrom, `${pinchFrom} -> ${(await camera()).z}`);
   await page.getByRole("button", { name: "Fit all cards" }).click();
   await page.waitForTimeout(400);
 
@@ -240,7 +250,7 @@ try {
   await page.waitForTimeout(300);
   await page.getByRole("button", { name: "Comment", exact: true }).click();
   const tableTitle = (await page.locator("[data-card=table] .card-title").boundingBox())!;
-  await page.mouse.click(tableTitle.x + 60, tableTitle.y + 60);
+  await page.mouse.click(tableTitle.x + 60, tableTitle.y + 40);
   await page.locator(".composer textarea").fill("is this right?");
   await page.keyboard.press("Enter");
   await page.keyboard.press("Enter");
@@ -287,6 +297,57 @@ try {
   await page.getByLabel("Reply").press("Enter");
   await page.waitForFunction(() => [...document.querySelectorAll(".message")].some((m) => m.textContent?.includes("and the chart axis")), null, { timeout: 30_000 });
   check("the shared input sends a reply", true);
+
+  writeFileSync(join(board, "references.bib"), "@article{smith2020, title={A band}, author={Smith, Jane}, year={2020}, journal={J. Tests}}\n");
+  tabula("text", "add", "notes", "--page", "main", "--text", "# Notes\n- one [@smith2020, p. 2]\n  - nested $E_\\mathrm{a}$\n\nSee [the table](main/table).", "--x", "0", "--y", "900", "--w", "400");
+  tabula("card", "add", "tall", "--page", "main", "--script", join(dir, "tall.py"), "--x", "1500", "--y", "0", "--w", "300", "--h", "100");
+  tabula("text", "add", "under", "--page", "main", "--text", "under the tall card", "--below", "tall");
+  tabula("card", "add", "pop", "--page", "main", "--title", "Popout", "--script", join(dir, "tall.py"), "--collapsed", "--x", "1500", "--y", "-200", "--w", "300");
+  tabula("button", "add", "go", "--page", "main", "--label", "Go to the table", "--link", "main/table", "--x", "1850", "--y", "0");
+  await page.waitForFunction(() => document.querySelector(".cite")?.textContent === "(Smith, 2020, p. 2)", null, { timeout: 20_000 }).catch(() => undefined);
+  check("a citation shows its author and year, the page and its reference", (await page.locator(".cite").first().textContent()) === "(Smith, 2020, p. 2)" && ((await page.locator("ol.references").first().textContent()) ?? "").includes("A band"), (await page.locator(".cite").first().textContent()) ?? "");
+  check("Markdown renders nested lists and math", (await page.locator(".markdown li li").count()) === 1 && (await page.locator(".markdown .katex").count()) >= 1);
+  const tallCard = () => JSON.parse(readFileSync(join(board, "pages", "main", "cards", "tall", "card.json"), "utf8")) as { h: number; y: number };
+  const underCard = () => JSON.parse(readFileSync(join(board, "pages", "main", "cards", "under", "card.json"), "utf8")) as { y: number };
+  await page.getByRole("button", { name: "Fit all cards" }).click();
+  for (let i = 0; i < 40 && tallCard().h < 300; i++) await page.waitForTimeout(250);
+  check("a card takes the height of its content", tallCard().h > 300, `h ${tallCard().h}`);
+  check("the card below it moves down to keep its gap", underCard().y === tallCard().y + tallCard().h + 24, `under y ${underCard().y}, tall bottom ${tallCard().y + tallCard().h}`);
+  const popTitle = (await page.locator("[data-card=pop] .card-title").boundingBox())!;
+  await page.mouse.click(popTitle.x + 30, popTitle.y + popTitle.height / 2);
+  await page.locator("[data-card=pop] .popout iframe").waitFor({ timeout: 10_000 });
+  check("a collapsed card opens its output over the board on a click", true);
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(300);
+  check("Escape closes it", (await page.locator("[data-card=pop] .popout").count()) === 0);
+  const go = (await page.locator(".button-face").boundingBox())!;
+  await page.mouse.click(go.x + 20, go.y + go.height / 2);
+  await page.waitForTimeout(600);
+  check("a button goes to its link and the address names the card", page.url().includes("card=table"), page.url());
+  await page.goBack();
+  await page.waitForTimeout(400);
+  check("Back returns from the jump", !page.url().includes("card=table"), page.url());
+  await page.keyboard.press("Control+k");
+  await page.locator(".search-field").fill("Notes");
+  await page.locator(".search-hit").first().waitFor({ timeout: 10_000 });
+  check("search finds a card by its words", ((await page.locator(".search-hit-title").first().textContent()) ?? "").length > 0);
+  await page.keyboard.press("Escape");
+  const underBox = (await page.locator(".text-words", { hasText: "under the tall card" }).boundingBox())!;
+  await page.mouse.click(underBox.x + 20, underBox.y + 8);
+  await page.keyboard.press("Delete");
+  await page.waitForFunction(() => ![...document.querySelectorAll(".text-words")].some((t) => t.textContent?.includes("under the tall card")), null, { timeout: 10_000 });
+  await page.keyboard.press("Control+z");
+  await page.waitForFunction(() => [...document.querySelectorAll(".text-words")].some((t) => t.textContent?.includes("under the tall card")), null, { timeout: 10_000 }).catch(() => undefined);
+  check("Ctrl+Z brings a deleted card back from the trash", existsSync(join(board, "pages", "main", "cards", "under", "card.json")));
+  tabula("card", "add", "broken2", "--page", "main", "--script", join(dir, "broken.py"), "--x", "2200", "--y", "0", "--w", "200");
+  await page.waitForTimeout(1500);
+  const outline = tabula("outline");
+  check("tabula outline lists every card in one line", outline.includes("tall") && outline.includes("button") && outline.includes("collapsed"), outline.split("\n").length + " lines");
+  const checked = spawnSync(TABULA, ["check", "--board", board], { encoding: "utf8" });
+  check("tabula check names each problem with its fix", checked.stdout.includes("failed") && checked.stdout.includes("fix:"), checked.stdout.split("\n")[0]);
+  writeFileSync(join(dir, "plan.json"), JSON.stringify({ pages: [{ id: "plan", title: "Plan", cards: [{ id: "a", text: "first" }, { id: "b", text: "second", below: "a" }], arrows: [{ from: "a", to: "b" }] }] }));
+  const applied = JSON.parse(tabula("apply", join(dir, "plan.json"))) as { made: string[] };
+  check("tabula apply builds a page in one call", applied.made.length === 2 && tabula("outline").includes("arrow a-to-b"), JSON.stringify(applied));
 
   await page.reload();
   await page.locator("[data-card=table] .card-table td").first().waitFor({ timeout: 20_000 });

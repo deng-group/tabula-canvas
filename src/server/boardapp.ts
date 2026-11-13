@@ -1,15 +1,75 @@
 /**
  * One board's app under its address `/<token>/`: the JSON API every CLI verb goes through, the event stream its
  * browsers listen on, its output cache and its comment screenshots. The workspace server mounts one per board.
+ *
+ * Layout rules the server keeps, so an agent never computes coordinates it does not want to: a card takes the height
+ * of its content (the browser measures it and sends `fit`); the cards below a card that grows or shrinks move with it;
+ * the cards of a column stack sit one under another, `gap` apart; moving a section moves the cards inside it.
  */
+import { unwatchFile, watchFile, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { join } from "node:path";
-import { Refused, type Card, type Region } from "../core/board.js";
+import { basename, dirname, extname, isAbsolute, join } from "node:path";
+import MiniSearch from "minisearch";
+import ogs from "open-graph-scraper";
+import { citationsIn, footprint, LINK_TARGETS, parseLink, Refused, runs, type Card, type Page, type Region } from "../core/board.js";
 import { queueOrder, USER } from "../core/comments.js";
+import type { Citations } from "./citations.js";
 import { CommentStore } from "./comments.js";
-import { Events, Routes, sendFile, text } from "./http.js";
+import { Events, Routes, sendFile, text, type Body } from "./http.js";
 import { Runner, type CardState } from "./runner.js";
-import { BoardStore } from "./store.js";
+import { BoardStore, writeAtomic } from "./store.js";
+
+export const GAP = 24;
+
+export interface BoardAppOptions {
+  /** The tokens of every board the server holds, so a link to another board can be checked. */
+  boards: () => string[];
+  citations: Citations | null;
+  /** BibTeX files whose keys citations may use, besides the board's own references.bib. */
+  bibFiles: string[];
+}
+
+export interface Problem {
+  kind: "overlap" | "cut-off" | "broken-link" | "failed" | "missing-file" | "citation";
+  page: string;
+  card: string;
+  message: string;
+  fix: string;
+}
+
+export interface SearchEntry {
+  id: string;
+  board: string;
+  boardTitle: string;
+  page: string;
+  pageTitle: string;
+  card: string;
+  title: string;
+  text: string;
+}
+
+const isUrl = (value: string) => /^https?:\/\//.test(value);
+const sharesWidth = (a: Card, b: Card) => a.x < b.x + b.w && b.x < a.x + a.w;
+const overlaps = (a: Card, b: Card) => sharesWidth(a, b) && a.y < b.y + footprint(b) && b.y < a.y + footprint(a);
+const inside = (card: Card, box: Card) => card.x >= box.x && card.y >= box.y && card.x + card.w <= box.x + box.w && card.y + footprint(card) <= box.y + box.h;
+
+function stripTags(html: string): string {
+  return html.replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+}
+
+/** The entries matching the words, best first, each with a short piece of its text around the first match. */
+export function searchIn(entries: SearchEntry[], query: string): (Omit<SearchEntry, "text"> & { snippet: string })[] {
+  const index = new MiniSearch<SearchEntry>({ fields: ["title", "text", "pageTitle", "boardTitle"], storeFields: ["board", "boardTitle", "page", "pageTitle", "card", "title", "text"], searchOptions: { prefix: true, fuzzy: 0.15, boost: { title: 3 } } });
+  index.addAll(entries);
+  const first = query.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
+  const found: (Omit<SearchEntry, "text"> & { snippet: string })[] = [];
+  for (const hit of index.search(query).slice(0, 30)) {
+    const words = String(hit.text);
+    const at = Math.max(0, words.toLowerCase().indexOf(first));
+    found.push({ id: hit.id as string, board: hit.board, boardTitle: hit.boardTitle, page: hit.page, pageTitle: hit.pageTitle, card: hit.card, title: hit.title, snippet: words.slice(Math.max(0, at - 60), at + 120).trim() });
+  }
+  return found;
+}
 
 export class BoardApp {
   readonly store: BoardStore;
@@ -18,9 +78,16 @@ export class BoardApp {
   readonly token: string;
   private events = new Events();
   private routes = new Routes();
+  private followed = new Map<string, number>();
+  private overflow = new Map<string, number>();
+  private previews = new Map<string, Promise<Record<string, string | null>>>();
 
   /** `origin` is the server's own address, e.g. `http://127.0.0.1:4400`, for the comment screenshots. */
-  constructor(root: string, origin: () => string) {
+  constructor(
+    root: string,
+    origin: () => string,
+    private readonly options: BoardAppOptions = { boards: () => [], citations: null, bibFiles: [] },
+  ) {
     this.store = new BoardStore(root);
     this.token = this.store.ensureToken();
     this.runner = new Runner(this.store, this.store.board.python ?? process.env.TABULA_PYTHON ?? "python3", (page, card, state) =>
@@ -29,14 +96,25 @@ export class BoardApp {
     this.comments = new CommentStore(this.store, () => `${origin()}/${this.token}`);
     this.defineRoutes();
     for (const pageId of this.store.board.pages) for (const card of this.store.cardsOf(pageId)) this.runner.refresh(card);
+    this.follow();
   }
 
   private publicState(state: CardState) {
     return { ...state, base: state.outputKey ? `/${this.token}/cache/${state.outputKey}/` : null };
   }
 
+  /** The file a card shows and follows: a local embed or a text block's source. */
+  private fileOf(card: Card): string | null {
+    if (card.source) return card.source;
+    if (card.embed && !isUrl(card.embed)) return card.embed;
+    return null;
+  }
+
   private cardView(card: Card) {
-    return { ...card, state: this.publicState(this.runner.state(card)) };
+    const file = this.fileOf(card);
+    const version = file && existsSync(file) ? Math.round(statSync(file).mtimeMs) : null;
+    const words = card.source ? (existsSync(card.source) ? readFileSync(card.source, "utf8") : `(${card.source} is missing)`) : card.text;
+    return { ...card, ...(words !== undefined ? { text: words } : {}), version, state: this.publicState(this.runner.state(card)) };
   }
 
   boardView() {
@@ -54,12 +132,368 @@ export class BoardApp {
     this.events.emit(event);
   }
 
+  /** Watch every file a card shows, so the card changes in the browser when the file does. */
+  private follow(): void {
+    const wanted = new Set<string>();
+    for (const pageId of this.store.board.pages) for (const card of this.store.cardsOf(pageId)) {
+      const file = this.fileOf(card);
+      if (file) wanted.add(file);
+    }
+    for (const file of this.followed.keys())
+      if (!wanted.has(file)) {
+        unwatchFile(file);
+        this.followed.delete(file);
+      }
+    for (const file of wanted) {
+      if (this.followed.has(file)) continue;
+      this.followed.set(file, 1);
+      watchFile(file, { interval: 1500, persistent: false }, () => {
+        for (const pageId of this.store.board.pages)
+          for (const card of this.store.cardsOf(pageId)) if (this.fileOf(card) === file) this.emit({ type: "card", page: pageId, card: this.cardView(card), from: null });
+      });
+    }
+  }
+
+  /** Refuse a link whose target is not on this board or another board of the server, and an embed or source file that does not exist. */
+  private checkCard(card: Card): void {
+    if (card.link !== undefined) {
+      const problem = this.linkProblem(card);
+      if (problem) throw new Refused(problem, `--link <${LINK_TARGETS}>`);
+    }
+    for (const file of [card.embed && !isUrl(card.embed) ? card.embed : null, card.source ?? null])
+      if (file !== null && (!isAbsolute(file) || !existsSync(file) || !statSync(file).isFile()))
+        throw new Refused(`${file} is neither a web address nor an existing file given by its absolute path`, "--url https://..., or --file <path to the file>");
+  }
+
+  private linkProblem(card: Card): string | null {
+    const target = parseLink(card.link!, this.store.board.pages);
+    if (!target) return `link ${JSON.stringify(card.link)} is none of the link forms`;
+    if ("url" in target) return null;
+    if (target.board === null) {
+      if (!this.store.pages.has(target.page!)) return `link ${card.link}: no page ${target.page}`;
+      if (target.card && !this.store.cards.get(target.page!)!.has(target.card) && !(target.page === card.page && target.card === card.id))
+        return `link ${card.link}: page ${target.page} has no card ${target.card}`;
+      return null;
+    }
+    if (target.board !== this.token && !this.options.boards().includes(target.board)) return `link ${card.link}: no board with token ${target.board} on this server`;
+    return null;
+  }
+
+  /** Fill in a new card's place from `below`, `rightOf` or `stack`, else below every card of the page. */
+  private place(pageId: string, fields: Record<string, unknown>): Record<string, unknown> {
+    const { below, rightOf, gap, ...rest } = fields as { below?: string; rightOf?: string; gap?: number } & Record<string, unknown>;
+    const space = typeof gap === "number" ? gap : GAP;
+    const placed = { ...rest };
+    if (typeof rest.button === "string") Object.assign(placed, { w: rest.w ?? 180, h: rest.h ?? 44, fixed: rest.fixed ?? true });
+    if (typeof rest.text === "string") placed.h ??= 40;
+    if (typeof rest.cite === "string") Object.assign(placed, { w: rest.w ?? 420, h: rest.h ?? 120 });
+    const anchor = typeof below === "string" ? this.store.card(pageId, below) : typeof rightOf === "string" ? this.store.card(pageId, rightOf) : null;
+    if (anchor && typeof below === "string") {
+      placed.x ??= anchor.x;
+      placed.y ??= anchor.y + footprint(anchor) + space;
+      placed.w ??= anchor.w;
+    } else if (anchor) {
+      placed.x ??= anchor.x + anchor.w + space;
+      placed.y ??= anchor.y;
+      placed.w ??= anchor.w;
+    } else if (typeof rest.stack === "string") {
+      const members = this.stackMembers(pageId, rest.stack);
+      const last = members[members.length - 1];
+      if (last) {
+        placed.x ??= members[0]!.x;
+        placed.y ??= last.y + footprint(last) + (this.store.page(pageId).stacks?.[rest.stack]?.gap ?? GAP);
+        placed.w ??= members[0]!.w;
+      }
+    }
+    if (placed.x === undefined || placed.y === undefined) {
+      const free = this.freeSpot(pageId);
+      placed.x ??= free.x;
+      placed.y ??= free.y;
+    }
+    placed.w ??= 400;
+    placed.h ??= 200;
+    return placed;
+  }
+
+  private stackMembers(pageId: string, name: string): Card[] {
+    const members = this.store.cardsOf(pageId).filter((c) => c.stack === name);
+    return members.sort((a, b) => a.y - b.y || a.x - b.x);
+  }
+
+  /**
+   * Move every card below `anchor` that shares some of its width, and the cards below those, by `delta`, so the gaps
+   * between them stay as they were. On a shrink they move up only as far as no card they would meet allows. Sections
+   * and the cards in `skip` stay.
+   */
+  private pushBelow(pageId: string, anchor: Card, bottomBefore: number, delta: number, skip: Set<string>): Card[] {
+    if (Math.abs(delta) < 1) return [];
+    const others = this.store.cardsOf(pageId).filter((c) => !skip.has(c.id) && !c.section);
+    const moving: Card[] = [];
+    const above: { card: Card; bottom: number }[] = [{ card: anchor, bottom: bottomBefore }];
+    while (above.length) {
+      const upper = above.shift()!;
+      for (const other of others)
+        if (!moving.includes(other) && sharesWidth(upper.card, other) && other.y >= upper.bottom - 1) {
+          moving.push(other);
+          above.push({ card: other, bottom: other.y + footprint(other) });
+        }
+    }
+    let shift = delta;
+    if (delta < 0) {
+      const staying = others.filter((c) => !moving.includes(c));
+      for (const card of moving) {
+        for (const still of staying) if (sharesWidth(card, still) && still.y + footprint(still) <= card.y) shift = Math.max(shift, still.y + footprint(still) - card.y);
+      }
+    }
+    const changed: Card[] = [];
+    if (shift !== 0) for (const card of moving) changed.push(this.store.updateCard(pageId, card.id, { y: card.y + shift }));
+    return changed;
+  }
+
+  /** Lay a stack out as a column from its top card down, and move what sits below the column by the change of its bottom. */
+  private layoutStack(pageId: string, name: string): Card[] {
+    const members = this.stackMembers(pageId, name);
+    if (!members.length) return [];
+    const gap = this.store.page(pageId).stacks?.[name]?.gap ?? GAP;
+    const top = members[0]!;
+    const bottomBefore = Math.max(...members.map((m) => m.y + footprint(m)));
+    const changed: Card[] = [];
+    let y = top.y;
+    for (const member of members) {
+      if (member.x !== top.x || member.y !== y) changed.push(this.store.updateCard(pageId, member.id, { x: top.x, y }));
+      y += footprint(member) + gap;
+    }
+    const bottomAfter = y - gap;
+    const column = { ...top, w: Math.max(...members.map((m) => m.w)), h: bottomAfter - top.y };
+    changed.push(...this.pushBelow(pageId, column, bottomBefore, bottomAfter - bottomBefore, new Set(members.map((m) => m.id))));
+    return changed;
+  }
+
+  /** Give a card the height of its content and keep the page tidy around it. */
+  private fitHeight(pageId: string, id: string, h: number): Card[] {
+    const card = this.store.card(pageId, id);
+    const height = Math.round(h);
+    if (card.fixed || Math.abs(height - card.h) < 2) return [];
+    const bottomBefore = card.y + footprint(card);
+    const grown = this.store.updateCard(pageId, id, { h: height });
+    if (grown.stack) return [grown, ...this.layoutStack(pageId, grown.stack)];
+    return [grown, ...this.pushBelow(pageId, grown, bottomBefore, footprint(grown) - (bottomBefore - grown.y), new Set([id]))];
+  }
+
+  /** What a user's drag of a card means beyond its own box: a stack card dragged out of its column leaves the stack, one dragged within it changes place; a section brings the cards inside it. */
+  private afterMove(before: Card, card: Card): Card[] {
+    const changed: Card[] = [];
+    if (card.section) {
+      const dx = card.x - before.x;
+      const dy = card.y - before.y;
+      if (dx || dy)
+        for (const other of this.store.cardsOf(card.page))
+          if (other.id !== card.id && !other.section && inside(other, before)) changed.push(this.store.updateCard(card.page, other.id, { x: other.x + dx, y: other.y + dy }));
+      return changed;
+    }
+    if (!card.stack) return changed;
+    const others = this.stackMembers(card.page, card.stack).filter((m) => m.id !== card.id);
+    const column = others[0] ?? before;
+    const centre = card.x + card.w / 2;
+    if (others.length && (centre < column.x || centre > column.x + column.w)) {
+      const left = this.store.updateCard(card.page, card.id, { stack: undefined });
+      changed.push(left);
+    }
+    return [...changed, ...this.layoutStack(card.page, card.stack)];
+  }
+
   private refreshDependents(page: string, name: string): void {
     for (const card of this.store.cardsOf(page)) if (card.depends.includes(name)) this.runner.refresh(card);
   }
 
+  private emitCards(page: string, cards: Card[]): void {
+    const seen = new Set<string>();
+    for (const card of cards.reverse()) {
+      if (seen.has(card.id)) continue;
+      seen.add(card.id);
+      this.emit({ type: "card", page, card: this.cardView(this.store.card(page, card.id)), from: null });
+    }
+  }
+
+  private addCard(page: string, body: Body): Card {
+    const { id, script, ...raw } = body;
+    const fields = this.place(page, raw);
+    const name = text(id, "id", "tabula card add <id> ...");
+    this.checkCard({ ...(fields as unknown as Card), id: name, page });
+    const card = this.store.addCard(page, name, fields, typeof script === "string" ? script : null);
+    this.runner.refresh(card);
+    if (card.stack) this.layoutStack(page, card.stack);
+    this.follow();
+    return card;
+  }
+
+  private patchCard(page: string, id: string, body: Body): { card: Card; moved: Card[] } {
+    const { script, from, fit: _fit, ...patch } = body;
+    const before = this.store.card(page, id);
+    const nulls: Record<string, undefined> = {};
+    for (const [key, value] of Object.entries(patch)) if (value === null) nulls[key] = undefined;
+    const merged = { ...before, ...patch, ...nulls } as Card;
+    this.checkCard(merged);
+    const card = this.store.updateCard(page, id, { ...patch, ...nulls }, typeof script === "string" ? script : undefined);
+    if (typeof script === "string" || JSON.stringify(before.depends) !== JSON.stringify(card.depends)) this.runner.refresh(card);
+    const moved: Card[] = [];
+    const draggedBy = (card.x !== before.x || card.y !== before.y) && typeof from === "string" && from !== "cli";
+    if (draggedBy) moved.push(...this.afterMove(before, card));
+    else if (card.stack && card.stack !== before.stack) moved.push(...this.layoutStack(page, card.stack));
+    if (before.stack && before.stack !== card.stack) moved.push(...this.layoutStack(page, before.stack));
+    if (card.h !== before.h || card.collapsed !== before.collapsed) {
+      if (card.stack) moved.push(...this.layoutStack(page, card.stack));
+      else moved.push(...this.pushBelow(page, card, before.y + footprint(before), footprint(card) - footprint(before) - (card.y - before.y), new Set([id])));
+    }
+    this.follow();
+    return { card, moved };
+  }
+
+  /** Apply a whole board plan in one call: pages, their variables, cards (made or changed), stacks and arrows. With `prune`, cards a listed page holds but the plan does not go to the trash. */
+  private apply(plan: Body): Record<string, unknown> {
+    const pages = Array.isArray(plan.pages) ? (plan.pages as Body[]) : null;
+    if (!pages) throw new Refused("a plan is {\"pages\": [{\"id\", \"title\", \"variables\", \"stacks\", \"cards\": [...], \"arrows\": [...]}]}", "tabula apply --help");
+    const made: string[] = [];
+    const changed: string[] = [];
+    const removed: string[] = [];
+    for (const page of pages) {
+      const pageId = text(page.id, "page id", "every page in a plan has an id");
+      if (!this.store.pages.has(pageId)) this.store.addPage(pageId, text(page.title ?? pageId, "page title", "a page title"));
+      else if (typeof page.title === "string" && page.title !== this.store.page(pageId).title) this.store.setPageTitle(pageId, page.title);
+      for (const [name, variable] of Object.entries((page.variables ?? {}) as Record<string, unknown>)) {
+        if (!(name in this.store.page(pageId).variables)) this.store.addVariable(pageId, name, variable);
+      }
+      if (page.stacks && typeof page.stacks === "object") this.store.updatePage(pageId, { stacks: { ...(this.store.page(pageId).stacks ?? {}), ...(page.stacks as Page["stacks"]) } });
+      const listed = new Set<string>();
+      for (const raw of (page.cards ?? []) as Body[]) {
+        const id = text(raw.id, "card id", "every card in a plan has an id");
+        listed.add(id);
+        if (this.store.cards.get(pageId)!.has(id)) {
+          const { id: _id, below: _b, rightOf: _r, gap: _g, ...patch } = raw;
+          this.patchCard(pageId, id, patch);
+          changed.push(`${pageId}/${id}`);
+        } else {
+          this.addCard(pageId, raw);
+          made.push(`${pageId}/${id}`);
+        }
+      }
+      if (Array.isArray(page.arrows)) {
+        const arrows: NonNullable<Page["arrows"]> = { ...(this.store.page(pageId).arrows ?? {}) };
+        for (const raw of page.arrows as Body[]) {
+          const from = text(raw.from, "arrow from", "an arrow is {from, to, label}");
+          const to = text(raw.to, "arrow to", "an arrow is {from, to, label}");
+          this.store.card(pageId, from);
+          this.store.card(pageId, to);
+          arrows[typeof raw.id === "string" ? raw.id : `${from}-to-${to}`] = { from, to, ...(typeof raw.label === "string" ? { label: raw.label } : {}) };
+        }
+        this.store.updatePage(pageId, { arrows });
+      }
+      if (plan.prune === true)
+        for (const card of this.store.cardsOf(pageId))
+          if (!listed.has(card.id)) {
+            this.runner.forget(card);
+            this.store.removeCard(pageId, card.id);
+            removed.push(`${pageId}/${card.id}`);
+          }
+      for (const name of new Set(this.store.cardsOf(pageId).map((c) => c.stack).filter((s): s is string => !!s))) this.layoutStack(pageId, name);
+    }
+    this.follow();
+    this.emit({ type: "board" });
+    return { made, changed, removed };
+  }
+
+  /** Every problem an agent should fix before showing the board: overlaps, cut-off content, broken links, failed cards, missing files, citations that do not resolve. */
+  async check(): Promise<Problem[]> {
+    const problems: Problem[] = [];
+    for (const pageId of this.store.board.pages) {
+      const cards = this.store.cardsOf(pageId);
+      for (let i = 0; i < cards.length; i++)
+        for (let j = i + 1; j < cards.length; j++) {
+          const a = cards[i]!;
+          const b = cards[j]!;
+          if (a.section || b.section || !overlaps(a, b)) continue;
+          problems.push({ kind: "overlap", page: pageId, card: a.id, message: `${a.id} and ${b.id} overlap`, fix: `tabula card set ${b.id} --below ${a.id} --page ${pageId}, or put both in a stack: tabula stack set <name> ${a.id},${b.id} --page ${pageId}` });
+        }
+      for (const card of cards) {
+        const content = this.overflow.get(`${pageId}/${card.id}`);
+        if (content !== undefined && content > card.h + 2)
+          problems.push({ kind: "cut-off", page: pageId, card: card.id, message: `${card.id} shows ${card.h} px of ${content} px of content`, fix: `tabula card set ${card.id} --no-fixed --page ${pageId}` });
+        if (card.link !== undefined) {
+          const broken = this.linkProblem(card);
+          if (broken) problems.push({ kind: "broken-link", page: pageId, card: card.id, message: broken, fix: `tabula card set ${card.id} --link <${LINK_TARGETS}> --page ${pageId}` });
+        }
+        const state = runs(card) ? this.runner.state(card) : null;
+        if (state?.error) problems.push({ kind: "failed", page: pageId, card: card.id, message: state.error.split("\n")[0]!, fix: `fix ${join(this.store.cardDir(pageId, card.id), card.script)}, then tabula card run ${card.id} --page ${pageId}` });
+        const file = this.fileOf(card);
+        if (file && !existsSync(file)) problems.push({ kind: "missing-file", page: pageId, card: card.id, message: `${file} is missing`, fix: `restore the file, or tabula card rm ${card.id} --page ${pageId}` });
+        const keys = this.citationKeys(card);
+        if (keys.length && this.options.citations) {
+          const resolved = await this.options.citations.resolve(keys, this.bibFiles());
+          for (const answer of Object.values(resolved))
+            if (!answer.ok) problems.push({ kind: "citation", page: pageId, card: card.id, message: `${answer.key}: ${answer.error}`, fix: `cite it by DOI ([@doi:10...]) or add the key to ${join(this.store.root, "references.bib")}` });
+        }
+      }
+    }
+    return problems;
+  }
+
+  private bibFiles(): string[] {
+    return [join(this.store.root, "references.bib"), ...this.options.bibFiles];
+  }
+
+  private citationKeys(card: Card): string[] {
+    if (card.cite) return [card.cite];
+    const words = card.source ? (existsSync(card.source) ? readFileSync(card.source, "utf8") : "") : card.text;
+    return words ? citationsIn(words) : [];
+  }
+
+  /** Every card as a search entry: its title and its words (a text block's Markdown, a button's label, an HTML output's text, a paper's reference). */
+  searchEntries(): SearchEntry[] {
+    const entries: SearchEntry[] = [];
+    for (const pageId of this.store.board.pages) {
+      const page = this.store.page(pageId);
+      for (const card of this.store.cardsOf(pageId)) {
+        const parts: string[] = [card.text ?? "", card.button ?? "", card.cite ?? "", card.embed ? basename(card.embed) : "", card.link ?? ""];
+        if (card.source && existsSync(card.source)) parts.push(readFileSync(card.source, "utf8"));
+        const state = runs(card) ? this.runner.state(card) : null;
+        if (state?.output && state.outputKey && "html" in state.output) {
+          const file = join(this.runner.cacheDir(state.outputKey), state.output.html);
+          if (existsSync(file)) parts.push(stripTags(readFileSync(file, "utf8")).slice(0, 20_000));
+        }
+        if (state?.output && "table" in state.output) parts.push(state.output.table.columns.join(" "), JSON.stringify(state.output.table.rows).slice(0, 5000));
+        entries.push({ id: `${this.token}/${pageId}/${card.id}`, board: this.token, boardTitle: this.store.board.title, page: pageId, pageTitle: page.title, card: card.id, title: card.title || card.id, text: parts.join(" ") });
+      }
+    }
+    return entries;
+  }
+
+  /** A plain outline of the board, one line per card: what an agent reads instead of the full JSON. */
+  outline(): string {
+    const lines = [`board ${this.token} "${this.store.board.title}"`];
+    for (const pageId of this.store.board.pages) {
+      const page = this.store.page(pageId);
+      const variables = Object.entries(page.variables).map(([name, v]) => `${name}=${v.value}`);
+      lines.push(`page ${pageId} "${page.title}"${variables.length ? `  variables ${variables.join(" ")}` : ""}`);
+      const cards = this.store.cardsOf(pageId).sort((a, b) => a.y - b.y || a.x - b.x);
+      for (const card of cards) {
+        const kind = card.text !== undefined ? "text" : card.control ? "control" : card.embed ? "embed" : card.button ? "button" : card.section ? "section" : card.cite ? "paper" : "script";
+        const state = runs(card) ? this.runner.state(card) : null;
+        const status = state ? (state.running ? "running" : state.error ? "FAILED" : state.output ? "ok" : "waiting") : "";
+        const extras = [card.stack ? `stack ${card.stack}` : "", card.step ? `step ${card.step}` : "", card.link ? `link ${card.link}` : "", card.collapsed ? "collapsed" : "", card.fixed ? "fixed" : "", status];
+        const label = (card.title || card.button || (card.source ? basename(card.source) : card.text?.split("\n")[0]) || card.cite || card.embed || "").slice(0, 60);
+        lines.push(`  ${card.id.padEnd(18)} ${kind.padEnd(7)} ${`${card.x},${card.y} ${card.w}x${footprint(card)}`.padEnd(20)} ${extras.filter(Boolean).join("  ")}  "${label}"`);
+      }
+      for (const [id, arrow] of Object.entries(page.arrows ?? {})) lines.push(`  arrow ${id}: ${arrow.from} -> ${arrow.to}${arrow.label ? ` "${arrow.label}"` : ""}`);
+    }
+    return `${lines.join("\n")}\n`;
+  }
+
   private defineRoutes(): void {
     this.routes.on("GET", "/api/board", () => this.boardView());
+    this.routes.on("GET", "/api/outline", () => ({ outline: this.outline() }));
+    this.routes.on("POST", "/api/search", (_p, body) => searchIn(this.searchEntries(), text(body.query, "query", 'tabula search "<words>"')));
+    this.routes.on("GET", "/api/check", async () => this.check());
+    this.routes.on("POST", "/api/apply", (_p, body) => this.apply(body));
     this.routes.on("POST", "/api/pages", (_p, body) => {
       const page = this.store.addPage(text(body.id, "id", "tabula page add <id> --title <title>"), text(body.title, "title", "tabula page add <id> --title <title>"));
       this.emit({ type: "board" });
@@ -73,6 +507,7 @@ export class BoardApp {
     this.routes.on("DELETE", "/api/pages/([^/]+)", ([page]) => {
       for (const card of this.store.cardsOf(page!)) this.runner.forget(card);
       const kept = this.store.removePage(page!);
+      this.follow();
       this.emit({ type: "board" });
       return { removed: page, kept };
     });
@@ -98,32 +533,160 @@ export class BoardApp {
       this.refreshDependents(page!, name!);
       return variable;
     });
-    this.routes.on("POST", "/api/pages/([^/]+)/cards", ([page], body) => {
-      const { id, script, ...fields } = body;
-      const card = this.store.addCard(page!, text(id, "id", "tabula card add <id> ..."), fields, typeof script === "string" ? script : null);
+    this.routes.on("POST", "/api/pages/([^/]+)/stacks/([^/]+)", ([page, name], body) => {
+      const ids = Array.isArray(body.cards) ? body.cards.map(String) : [];
+      const gap = typeof body.gap === "number" ? body.gap : this.store.page(page!).stacks?.[name!]?.gap ?? GAP;
+      this.store.updatePage(page!, { stacks: { ...(this.store.page(page!).stacks ?? {}), [name!]: { gap } } });
+      if (ids.length) {
+        const first = this.store.card(page!, ids[0]!);
+        let y = first.y;
+        for (const id of ids) {
+          const card = this.store.updateCard(page!, id, { stack: name, x: first.x, y });
+          y += footprint(card) + gap;
+        }
+      }
+      this.layoutStack(page!, name!);
       this.emit({ type: "board" });
-      this.runner.refresh(card);
+      return { stack: name, cards: this.stackMembers(page!, name!).map((c) => c.id), gap };
+    });
+    this.routes.on("DELETE", "/api/pages/([^/]+)/stacks/([^/]+)", ([page, name]) => {
+      for (const card of this.stackMembers(page!, name!)) this.store.updateCard(page!, card.id, { stack: undefined });
+      const stacks = { ...(this.store.page(page!).stacks ?? {}) };
+      delete stacks[name!];
+      this.store.updatePage(page!, { stacks });
+      this.emit({ type: "board" });
+      return { removed: name };
+    });
+    this.routes.on("POST", "/api/pages/([^/]+)/arrange", ([page], body) => {
+      const columns = Math.max(1, Math.round(Number(body.columns) || 3));
+      const gap = typeof body.gap === "number" ? body.gap : GAP;
+      const cards = (Array.isArray(body.cards) && body.cards.length ? body.cards.map((id) => this.store.card(page!, String(id))) : this.store.cardsOf(page!).filter((c) => !c.section)).sort((a, b) => a.y - b.y || a.x - b.x);
+      if (!cards.length) return { columns: [] };
+      const left = Math.min(...cards.map((c) => c.x));
+      const top = Math.min(...cards.map((c) => c.y));
+      const width = Math.max(...cards.map((c) => c.w));
+      const prefix = typeof body.prefix === "string" ? body.prefix : "column";
+      const heights: number[] = new Array(columns).fill(0);
+      const stacks = { ...(this.store.page(page!).stacks ?? {}) };
+      const names: string[] = [];
+      for (let i = 0; i < columns; i++) {
+        names.push(`${prefix}-${i + 1}`);
+        stacks[names[i]!] = { gap };
+      }
+      this.store.updatePage(page!, { stacks });
+      for (const card of cards) {
+        const shortest = heights.indexOf(Math.min(...heights));
+        this.store.updateCard(page!, card.id, { stack: names[shortest], x: left + shortest * (width + gap), y: top + heights[shortest]!, w: width });
+        heights[shortest]! += footprint(card) + gap;
+      }
+      for (const name of names) this.layoutStack(page!, name);
+      this.emit({ type: "board" });
+      return { columns: names.map((name) => ({ stack: name, cards: this.stackMembers(page!, name).map((c) => c.id) })) };
+    });
+    this.routes.on("POST", "/api/pages/([^/]+)/arrows", ([page], body) => {
+      const from = text(body.from, "from", "tabula arrow add <from card> <to card>");
+      const to = text(body.to, "to", "tabula arrow add <from card> <to card>");
+      this.store.card(page!, from);
+      this.store.card(page!, to);
+      const id = typeof body.id === "string" ? body.id : `${from}-to-${to}`;
+      const arrows = { ...(this.store.page(page!).arrows ?? {}), [id]: { from, to, ...(typeof body.label === "string" ? { label: body.label } : {}) } };
+      this.store.updatePage(page!, { arrows });
+      this.emit({ type: "board" });
+      return { id, ...arrows[id] };
+    });
+    this.routes.on("DELETE", "/api/pages/([^/]+)/arrows/([^/]+)", ([page, id]) => {
+      const arrows = { ...(this.store.page(page!).arrows ?? {}) };
+      if (!arrows[id!]) throw new Refused(`page ${page} has no arrow ${id}`, "tabula outline  # lists the arrows");
+      delete arrows[id!];
+      this.store.updatePage(page!, { arrows });
+      this.emit({ type: "board" });
+      return { removed: id };
+    });
+    this.routes.on("POST", "/api/pages/([^/]+)/cards", ([page], body) => {
+      const card = this.addCard(page!, body);
+      this.emit({ type: "board" });
       return this.cardView(card);
     });
     this.routes.on("PATCH", "/api/pages/([^/]+)/cards/([^/]+)", ([page, id], body) => {
-      const { script, from: _from, ...patch } = body;
-      const before = this.store.card(page!, id!);
-      const card = this.store.updateCard(page!, id!, patch, typeof script === "string" ? script : undefined);
-      const rerun = typeof script === "string" || JSON.stringify(before.depends) !== JSON.stringify(card.depends);
+      if (body.fit === true) {
+        if (typeof body.h !== "number") throw new Refused("a fit gives the content's height as h", "PATCH {h, fit: true}");
+        this.emitCards(page!, this.fitHeight(page!, id!, body.h));
+        return this.cardView(this.store.card(page!, id!));
+      }
+      const { card, moved } = this.patchCard(page!, id!, body);
       this.emit({ type: "card", page, card: this.cardView(card), from: body.from ?? null });
-      if (rerun) this.runner.refresh(card);
+      this.emitCards(page!, moved.filter((m) => m.id !== card.id));
       return this.cardView(card);
+    });
+    this.routes.on("POST", "/api/pages/([^/]+)/cards/([^/]+)/overflow", ([page, id], body) => {
+      if (typeof body.content === "number") this.overflow.set(`${page}/${id}`, body.content);
+      else this.overflow.delete(`${page}/${id}`);
+      return { ok: true };
     });
     this.routes.on("DELETE", "/api/pages/([^/]+)/cards/([^/]+)", ([page, id]) => {
       const card = this.store.card(page!, id!);
-      this.store.removeCard(page!, id!);
+      const kept = this.store.removeCard(page!, id!);
       this.runner.forget(card);
+      if (card.stack) this.layoutStack(page!, card.stack);
+      this.follow();
       this.emit({ type: "board" });
-      return { removed: id };
+      return { removed: id, kept };
+    });
+    this.routes.on("GET", "/api/trash", () => this.store.trashed());
+    this.routes.on("POST", "/api/trash/restore", (_p, body) => {
+      const kept = typeof body.kept === "string" ? body.kept : this.store.trashed().find((t) => t.card === body.card && (!body.page || t.page === body.page))?.kept;
+      if (!kept) throw new Refused(`nothing in the trash for ${String(body.card)}`, "tabula trash  # lists what can be restored");
+      const card = this.store.restoreCard(kept);
+      this.runner.refresh(card);
+      if (card.stack) this.layoutStack(card.page, card.stack);
+      this.follow();
+      this.emit({ type: "board" });
+      return this.cardView(card);
     });
     this.routes.on("POST", "/api/pages/([^/]+)/cards/([^/]+)/run", ([page, id]) => {
       this.runner.refresh(this.store.card(page!, id!), true);
       return { queued: id };
+    });
+    this.routes.on("POST", "/api/citations", async (_p, body) => {
+      if (!this.options.citations) throw new Refused("this server resolves no citations", "tabula serve again");
+      const keys = Array.isArray(body.keys) ? body.keys.map(String).slice(0, 200) : [];
+      return this.options.citations.resolve(keys, this.bibFiles());
+    });
+    this.routes.on("POST", "/api/refs", async (_p, body) => {
+      if (!this.options.citations) throw new Refused("this server resolves no citations", "tabula serve again");
+      const keys: string[] = [];
+      for (const pageId of this.store.board.pages) for (const card of this.store.cardsOf(pageId)) for (const key of this.citationKeys(card)) if (!keys.includes(key)) keys.push(key);
+      return { keys, text: await this.options.citations.export(keys, this.bibFiles(), body.format === "ris" ? "ris" : "bibtex") };
+    });
+    this.routes.on("POST", "/api/preview", (_p, body) => {
+      const url = text(body.url, "url", "a web address");
+      if (!isUrl(url)) throw new Refused(`${url} is not a web address`, "https://...");
+      if (!this.previews.has(url))
+        this.previews.set(
+          url,
+          ogs({ url, timeout: 8 })
+            .then(({ result }) => ({
+              title: result.ogTitle ?? result.twitterTitle ?? null,
+              description: result.ogDescription ?? result.twitterDescription ?? null,
+              image: result.ogImage?.[0]?.url ?? result.twitterImage?.[0]?.url ?? null,
+              site: result.ogSiteName ?? new URL(url).hostname,
+            }))
+            .catch(() => ({ title: null, description: null, image: null, site: new URL(url).hostname })),
+        );
+      return this.previews.get(url)!;
+    });
+    this.routes.on("POST", "/api/shot", async (_p, body) => {
+      const page = text(body.page, "page", "--page <page>");
+      let region = Array.isArray(body.region) ? (body.region as Region) : null;
+      if (typeof body.card === "string") {
+        const card = this.store.card(page, body.card);
+        region = [card.x - 16, card.y - 16, card.w + 32, footprint(card) + 32];
+      }
+      const file = join(this.store.root, ".tabula", "shots", `${page}${typeof body.card === "string" ? `-${body.card}` : ""}.png`);
+      mkdirSync(dirname(file), { recursive: true });
+      const made = await this.comments.shot(page, region, file);
+      if (!made) throw new Refused("no screenshot: Playwright's Chromium did not start", "bunx playwright install chromium");
+      return { shot: file };
     });
     this.routes.on("GET", "/api/comments", () => this.comments.list());
     this.routes.on("GET", "/api/queue", () => queueOrder(this.comments.list()));
@@ -150,15 +713,45 @@ export class BoardApp {
     });
   }
 
-  /** Below every card on the page, at the left edge of the leftmost one: where a new control goes when none is given. */
+  /** Below every card on the page, at the left edge of the leftmost one: where a new card goes when no place is given. */
   private freeSpot(page: string): { x: number; y: number } {
     let left = Infinity;
     let bottom = -Infinity;
     for (const card of this.store.cardsOf(page)) {
       left = Math.min(left, card.x);
-      bottom = Math.max(bottom, card.y + card.h);
+      bottom = Math.max(bottom, card.y + footprint(card));
     }
     return Number.isFinite(left) ? { x: left, y: bottom + 32 } : { x: 0, y: 0 };
+  }
+
+  /** A file dropped or pasted on the board: kept in the board's `files/` folder and shown as an embed where it was dropped. */
+  private async upload(req: IncomingMessage, page: string, query: URLSearchParams): Promise<Card> {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk as Buffer);
+    const original = basename(query.get("name") || "file").replace(/[^\w.-]+/g, "-");
+    const dir = join(this.store.root, "files");
+    mkdirSync(dir, { recursive: true });
+    const stem = original.slice(0, original.length - extname(original).length) || "file";
+    let name = original;
+    for (let n = 2; existsSync(join(dir, name)); n++) name = `${stem}-${n}${extname(original)}`;
+    writeAtomic(join(dir, name), Buffer.concat(chunks));
+    const taken = new Set(this.store.cardsOf(page).map((c) => c.id));
+    const base = stem.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "file";
+    let id = base;
+    for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
+    const x = Number(query.get("x"));
+    const y = Number(query.get("y"));
+    const w = Number(query.get("w")) || 480;
+    const pdf = extname(name).toLowerCase() === ".pdf";
+    const at = Number.isFinite(x) && Number.isFinite(y) ? { x, y } : {};
+    if ([".md", ".markdown"].includes(extname(name).toLowerCase())) {
+      const notes = this.addCard(page, { id, text: "", source: join(dir, name), ...at, w, h: 40 });
+      this.emit({ type: "board" });
+      return notes;
+    }
+    const card = this.addCard(page, { id, title: original, embed: join(dir, name), ...(Number.isFinite(x) && Number.isFinite(y) ? { x, y } : {}), w, h: pdf ? Math.round(w * 1.3) + 28 : 240, ...(pdf ? { fixed: true } : {}) });
+    this.emit({ type: "board" });
+    return card;
   }
 
   /** Answer a request whose path, after `/<token>`, is `path`. */
@@ -167,13 +760,39 @@ export class BoardApp {
       this.events.listen(res);
       return true;
     }
+    const upload = /^\/api\/pages\/([^/]+)\/upload$/.exec(path);
+    if (upload && req.method === "POST") {
+      try {
+        const card = await this.upload(req, upload[1]!, new URL(req.url ?? "/", "http://127.0.0.1").searchParams);
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(this.cardView(card)));
+      } catch (error) {
+        res.writeHead(400, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: (error as Error).message, fix: error instanceof Refused ? error.fix : "drop the file again" }));
+      }
+      return true;
+    }
+    const paper = /^\/api\/papers\/([0-9a-f]{64})\/paper\.pdf$/.exec(path);
+    if (paper) {
+      const file = this.options.citations?.pdfPath(paper[1]!);
+      if (!file) return false;
+      return (sendFile(res, dirname(file), basename(file)), true);
+    }
     if (path.startsWith("/api/")) return this.routes.answer(req, res, path);
     if (path.startsWith("/cache/")) return (sendFile(res, join(this.store.root, ".tabula", "cache"), path.slice("/cache/".length)), true);
     if (path.startsWith("/comments/")) return (sendFile(res, this.comments.dir(), path.slice("/comments/".length)), true);
+    const embed = /^\/embed\/([^/]+)\/([^/]+)\/(.*)$/.exec(path);
+    if (embed) {
+      const file = this.store.card(embed[1]!, embed[2]!).embed;
+      if (!file || isUrl(file)) return false;
+      const wanted = embed[3] || basename(file);
+      return (sendFile(res, dirname(file), wanted), true);
+    }
     return false;
   }
 
   async close(): Promise<void> {
+    for (const file of this.followed.keys()) unwatchFile(file);
     this.events.close();
     await this.comments.close();
   }

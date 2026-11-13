@@ -1,17 +1,48 @@
 /**
  * The board in tldraw. Each board page is a tldraw page and each card a card shape; moving or resizing a card writes
- * it back to the server, and the server's events move it here. Nothing but cards lives on the canvas: tldraw's own
+ * it back to the server, and the server's events move it here, one card at a time, so an update never reloads the
+ * board. Arrows between cards are tldraw arrows bound to both cards. Nothing else lives on the canvas: tldraw's own
  * tools and menus are hidden, and any other shape is removed as soon as it appears.
+ *
+ * The address names the page and the card in view (`?page=&card=`), so a link lands there and Back returns; the view
+ * (page and camera) is kept for the tab, so a reload comes back to it. A file dropped or pasted on the board becomes a
+ * card where it fell; a pasted address becomes an embed, a pasted DOI a paper, pasted words a text block.
  */
 import { useEffect, useState } from "react";
-import { Tldraw, useValue, type Editor, type TLPageId, type TLShapeId } from "tldraw";
+import { Tldraw, toRichText, useValue, type Editor, type TLShapeId } from "tldraw";
 import "tldraw/tldraw.css";
-import { CARD, CardShapeUtil, type CardShape } from "./CardShape";
+import { CARD, CardShapeUtil, COLLAPSED_H, freeId, type CardShape } from "./CardShape";
 import { CommentLayer } from "./Comments";
+import {
+  activeCard,
+  addCard,
+  arrowIdOf,
+  BASE,
+  board,
+  cardKey,
+  cardStates,
+  loadBoard,
+  loadComments,
+  pageIdOf,
+  problem,
+  READ_ONLY,
+  saveCard,
+  setValue,
+  shapeIdOf,
+  TAB,
+  TOKEN,
+  uploadFile,
+  type Board,
+  type Card,
+} from "./model";
+import { goTo } from "./navigate";
 import { Panel } from "./Panel";
-import { BASE, board, cardKey, cardStates, loadBoard, loadComments, problem, READ_ONLY, saveCard, setValue, TAB, type Board, type Card } from "./model";
 import { Rail } from "./Rail";
+import { SearchDialog } from "./Search";
 import { fitCards, TextPlacer, Toolbar } from "./Toolbar";
+import { pushUndo } from "./undo";
+
+export { pageIdOf, shapeIdOf };
 
 function InFront() {
   return (
@@ -24,13 +55,12 @@ function InFront() {
 
 const shapeUtils = [CardShapeUtil];
 
-export const pageIdOf = (page: string) => `page:${page}` as TLPageId;
-export const shapeIdOf = (page: string, card: string) => `shape:${page}__${card}` as TLShapeId;
 export const boardPageOf = (editor: Editor) => editor.getCurrentPageId().slice("page:".length);
 
 const query = new URLSearchParams(location.search);
 export const SHOT_PAGE = query.get("shot");
 const SHOT_REGION = query.get("region")?.split(",").map(Number) ?? null;
+const VIEW_KEY = `tabula.view.${TOKEN}`;
 
 /** The server's own changes go in on the read-only address too, where tldraw otherwise refuses every change. */
 function unlocked(editor: Editor, change: () => void): void {
@@ -43,7 +73,7 @@ function unlocked(editor: Editor, change: () => void): void {
   }
 }
 
-/** Make tldraw's pages and shapes match the board, without recording any of it as the user's change. */
+/** Make tldraw's pages, cards and arrows match the board, without recording any of it as the user's change. */
 function mirror(editor: Editor, loaded: Board): void {
   unlocked(editor, () => mirrorUnlocked(editor, loaded));
 }
@@ -63,10 +93,27 @@ function mirrorUnlocked(editor: Editor, loaded: Board): void {
   const wanted = new Set<string>();
   asServer(editor, () => {
     for (const page of loaded.pages) {
+      const sections: TLShapeId[] = [];
       for (const card of page.cards) {
         const id = shapeIdOf(page.id, card.id);
         wanted.add(id);
         placeCard(editor, card, id);
+        if (card.section) sections.push(id);
+      }
+      if (sections.length) editor.sendToBack(sections);
+      for (const [name, arrow] of Object.entries(page.arrows ?? {})) {
+        const id = arrowIdOf(page.id, name);
+        const from = shapeIdOf(page.id, arrow.from);
+        const to = shapeIdOf(page.id, arrow.to);
+        if (!editor.getShape(from) || !editor.getShape(to)) continue;
+        wanted.add(id);
+        if (!editor.getShape(id)) {
+          editor.createShape({ id, type: "arrow", parentId: pageIdOf(page.id), x: 0, y: 0, isLocked: true, props: { richText: toRichText(arrow.label ?? ""), color: "grey", size: "s" } });
+          editor.createBindings([
+            { type: "arrow", fromId: id, toId: from, props: { terminal: "start", normalizedAnchor: { x: 0.5, y: 0.5 }, isExact: false, isPrecise: false } },
+            { type: "arrow", fromId: id, toId: to, props: { terminal: "end", normalizedAnchor: { x: 0.5, y: 0.5 }, isExact: false, isPrecise: false } },
+          ]);
+        }
       }
     }
     for (const page of editor.getPages()) for (const id of editor.getPageShapeIds(page.id)) if (!wanted.has(id)) editor.deleteShape(id);
@@ -86,17 +133,19 @@ function asServer(editor: Editor, change: () => void): void {
 
 function placeCard(editor: Editor, card: Card, id: TLShapeId): void {
   const existing = editor.getShape<CardShape>(id);
-  const props = { w: card.w, h: card.h, page: card.page, card: card.id };
+  const h = card.collapsed ? COLLAPSED_H : card.h;
+  const props = { w: card.w, h, page: card.page, card: card.id };
   if (!existing) editor.createShape<CardShape>({ id, type: CARD, parentId: pageIdOf(card.page), x: card.x, y: card.y, props });
-  else if (existing.x !== card.x || existing.y !== card.y || existing.props.w !== card.w || existing.props.h !== card.h)
-    editor.updateShape<CardShape>({ id, type: CARD, x: card.x, y: card.y, props });
+  else if (existing.x !== card.x || existing.y !== card.y || existing.props.w !== card.w || existing.props.h !== h) editor.updateShape<CardShape>({ id, type: CARD, x: card.x, y: card.y, props });
 }
 
 function listen(editor: Editor): () => void {
   const events = new EventSource(`${BASE}/api/events`);
+  let lost = false;
+  const reload = () => void loadBoard().then((loaded) => mirror(editor, loaded));
   events.onmessage = (message) => {
     const event = JSON.parse(message.data) as Record<string, any>;
-    if (event.type === "board") void loadBoard().then((loaded) => mirror(editor, loaded));
+    if (event.type === "board") reload();
     if (event.type === "card-state") cardStates.set({ ...cardStates.get(), [cardKey(event.page, event.card)]: event.state });
     if (event.type === "card" && event.from !== TAB) {
       const current = board.get();
@@ -109,12 +158,18 @@ function listen(editor: Editor): () => void {
     if (event.type === "variable" && event.from !== TAB) setValue(event.page, event.name, event.variable.value);
     if (event.type === "comment") void loadComments();
   };
-  events.onerror = () => problem.set("lost the connection to the tabula server; it reconnects on its own when the server is back");
-  events.onopen = () => problem.set(null);
+  events.onerror = () => {
+    lost = true;
+    problem.set("lost the connection to the tabula server; it reconnects on its own when the server is back");
+  };
+  events.onopen = () => {
+    problem.set(null);
+    if (lost) reload();
+    lost = false;
+  };
   return () => events.close();
 }
 
-/** Write a user's move or resize back once the drag settles. */
 /**
  * Alignment while dragging, after folio's: a moved or resized card snaps its edges and centre to the other cards'
  * edges and centres within 4 screen px, and the guides show in one blue (#0a84ff) only while the drag lasts.
@@ -130,18 +185,28 @@ function alignWhileDragging(editor: Editor): void {
   });
 }
 
+/** Write a user's move or resize back once the drag settles, and keep it for undo. */
 function keepCardsInSync(editor: Editor): () => void {
   const pending = new Map<string, ReturnType<typeof setTimeout>>();
-  const stopChanges = editor.sideEffects.registerAfterChangeHandler("shape", (_before, after, source) => {
+  const startedAt = new Map<string, { x: number; y: number; w: number; h: number }>();
+  const stopChanges = editor.sideEffects.registerAfterChangeHandler("shape", (before, after, source) => {
     if (source !== "user" || after.type !== CARD) return;
     const shape = after as CardShape;
+    const old = before as CardShape;
+    if (!startedAt.has(shape.id)) startedAt.set(shape.id, { x: Math.round(old.x), y: Math.round(old.y), w: Math.round(old.props.w), h: Math.round(old.props.h) });
     clearTimeout(pending.get(shape.id));
     pending.set(
       shape.id,
       setTimeout(() => {
         const latest = editor.getShape<CardShape>(shape.id);
-        if (!latest) return;
-        void saveCard(latest.props.page, latest.props.card, { x: Math.round(latest.x), y: Math.round(latest.y), w: Math.round(latest.props.w), h: Math.round(latest.props.h) });
+        const start = startedAt.get(shape.id);
+        startedAt.delete(shape.id);
+        if (!latest || !start) return;
+        const box = { x: Math.round(latest.x), y: Math.round(latest.y), w: Math.round(latest.props.w), h: Math.round(latest.props.h) };
+        const card = board.get()?.pages.find((p) => p.id === latest.props.page)?.cards.find((c) => c.id === latest.props.card);
+        const send = (to: typeof box) => (card?.collapsed ? { x: to.x, y: to.y, w: to.w } : to);
+        void saveCard(latest.props.page, latest.props.card, send(box));
+        pushUndo({ undo: () => void saveCard(latest.props.page, latest.props.card, { ...send(start), from: "undo" }), redo: () => void saveCard(latest.props.page, latest.props.card, { ...send(box), from: "undo" }) });
       }, 250),
     );
   });
@@ -152,7 +217,7 @@ function keepCardsInSync(editor: Editor): () => void {
     if (!known) queueMicrotask(() => editor.store.mergeRemoteChanges(() => editor.deleteShape(shape.id)));
   });
   const stopDeletes = editor.sideEffects.registerBeforeDeleteHandler("shape", (shape, source) => {
-    if (source === "user" && shape.type === CARD) return false;
+    if (source === "user" && (shape.type === CARD || shape.type === "arrow")) return false;
   });
   return () => {
     stopChanges();
@@ -161,7 +226,135 @@ function keepCardsInSync(editor: Editor): () => void {
   };
 }
 
-/** Shot mode, for the server's comment screenshots: one page, the camera on the region, then a ready flag. */
+/**
+ * Files, addresses and words dropped or pasted on the board become cards where they fell: a file is uploaded and shown
+ * as an embed; a DOI, doi.org, arXiv or PubMed address a paper; YouTube, a PDF or any other address an embed; other
+ * words a text block.
+ */
+function takeContent(editor: Editor): () => void {
+  const page = () => boardPageOf(editor);
+  const place = (point?: { x: number; y: number }) => point ?? editor.getViewportPageBounds().center;
+  const fromText = (text: string, at: { x: number; y: number }) => {
+    const words = text.trim();
+    const doi = /^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)?(10\.\d{4,9}\/\S+)$/i.exec(words);
+    const arxiv = /^(?:arxiv:|https?:\/\/arxiv\.org\/abs\/)(\d{4}\.\d{4,5})/i.exec(words);
+    const pubmed = /^(?:pmid:\s*|https?:\/\/pubmed\.ncbi\.nlm\.nih\.gov\/)(\d+)\/?$/i.exec(words);
+    const cite = doi ? `doi:${doi[1]}` : arxiv ? `arxiv:${arxiv[1]}` : pubmed ? `pmid:${pubmed[1]}` : null;
+    if (cite) return void addCard(page(), { id: freeId(page(), cite.replace(/[:/.]/g, "-")), cite, x: Math.round(at.x), y: Math.round(at.y), w: 420, h: 120 });
+    if (/^https?:\/\/\S+$/.test(words)) {
+      const url = new URL(words);
+      return void addCard(page(), { id: freeId(page(), url.hostname.replace(/^www\./, "")), title: url.hostname, embed: words, x: Math.round(at.x), y: Math.round(at.y), w: 480, h: /youtu\.?be/.test(words) ? 298 : 240 });
+    }
+    void addCard(page(), { id: freeId(page(), "text"), text: words, x: Math.round(at.x), y: Math.round(at.y), w: 360, h: 40 });
+  };
+  editor.registerExternalContentHandler("files", async ({ files, point }) => {
+    const at = place(point);
+    for (const [i, file] of files.entries()) await uploadFile(page(), file, { x: at.x + i * 32, y: at.y + i * 32 });
+  });
+  editor.registerExternalContentHandler("url", async ({ url, point }) => fromText(url, place(point)));
+  editor.registerExternalContentHandler("text", async ({ text, point }) => fromText(text, place(point)));
+  const onPaste = (event: ClipboardEvent) => {
+    const target = document.activeElement;
+    if (READ_ONLY || (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || (target as HTMLElement).isContentEditable))) return;
+    const files = [...(event.clipboardData?.files ?? [])];
+    const text = event.clipboardData?.getData("text/plain") ?? "";
+    if (!files.length && !text.trim()) return;
+    event.preventDefault();
+    const at = place();
+    if (files.length) for (const [i, file] of files.entries()) void uploadFile(page(), file, { x: at.x + i * 32, y: at.y + i * 32 });
+    else fromText(text, at);
+  };
+  addEventListener("paste", onPaste);
+  return () => removeEventListener("paste", onPaste);
+}
+
+/** The card the user clicked into keeps the wheel until the pointer leaves it or Escape is pressed. */
+function releaseActiveCard(): () => void {
+  const onMove = (event: PointerEvent) => {
+    const key = activeCard.get();
+    if (!key) return;
+    const [page, card] = key.split("/");
+    if (!(event.target as Element | null)?.closest?.(`[data-shape-id="${shapeIdOf(page!, card!)}"]`)) activeCard.set(null);
+  };
+  const onKey = (event: KeyboardEvent) => {
+    if (event.key === "Escape") activeCard.set(null);
+  };
+  addEventListener("pointermove", onMove, true);
+  addEventListener("keydown", onKey, true);
+  return () => {
+    removeEventListener("pointermove", onMove, true);
+    removeEventListener("keydown", onKey, true);
+  };
+}
+
+/**
+ * tldraw ignores the wheel while it thinks it lacks focus, and focus leaves it whenever a card's frame or a field takes
+ * it. A wheel over the board while no card is active belongs to the board, so the board takes the focus state back.
+ */
+function wheelAlwaysMovesBoard(editor: Editor): () => void {
+  const onWheel = (event: WheelEvent) => {
+    if (activeCard.get() || !(event.target as Element | null)?.closest?.(".tl-canvas")) return;
+    if (!editor.getInstanceState().isFocused) editor.updateInstanceState({ isFocused: true });
+  };
+  addEventListener("wheel", onWheel, { capture: true, passive: true });
+  return () => removeEventListener("wheel", onWheel, { capture: true });
+}
+
+/** Keep the page and camera for this tab, and the page in the address, so a reload or a shared address comes back here. */
+function keepView(editor: Editor): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const save = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      try {
+        sessionStorage.setItem(VIEW_KEY, JSON.stringify({ page: boardPageOf(editor), camera: editor.getCamera() }));
+      } catch {
+        return;
+      }
+      const params = new URLSearchParams(location.search);
+      if (params.get("page") !== boardPageOf(editor)) {
+        params.set("page", boardPageOf(editor));
+        params.delete("card");
+        history.replaceState(history.state, "", `?${params}`);
+      }
+    }, 300);
+  };
+  const stop = editor.store.listen(save, { scope: "session" });
+  const onPop = (event: PopStateEvent) => {
+    const state = (event.state ?? {}) as { page?: string; card?: string | null };
+    const params = new URLSearchParams(location.search);
+    const page = state.page ?? params.get("page");
+    if (page) goTo(editor, page, state.card ?? params.get("card"), false);
+  };
+  addEventListener("popstate", onPop);
+  return () => {
+    stop();
+    removeEventListener("popstate", onPop);
+  };
+}
+
+/** Where to look first: the address's page and card, else the view this tab last had, else every page fitted. */
+function firstView(editor: Editor, loaded: Board): void {
+  for (const page of loaded.pages) {
+    editor.setCurrentPage(pageIdOf(page.id));
+    fitCards(editor, false);
+  }
+  const page = query.get("page");
+  if (page && loaded.pages.some((p) => p.id === page)) return goTo(editor, page, query.get("card"), false);
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(VIEW_KEY) ?? "null") as { page: string; camera: { x: number; y: number; z: number } } | null;
+    if (kept && loaded.pages.some((p) => p.id === kept.page)) {
+      editor.setCurrentPage(pageIdOf(kept.page));
+      editor.setCamera(kept.camera, { immediate: true });
+      return;
+    }
+  } catch {
+    // no stored view: fall through to the first page
+  }
+  if (loaded.pages[0]) editor.setCurrentPage(pageIdOf(loaded.pages[0].id));
+}
+
+/** Shot mode, for the server's screenshots: one page, the camera on the region, then a ready flag. */
 async function shoot(editor: Editor): Promise<void> {
   if (!SHOT_PAGE || !SHOT_REGION) return;
   editor.setCurrentPage(pageIdOf(SHOT_PAGE));
@@ -177,6 +370,13 @@ async function shoot(editor: Editor): Promise<void> {
   (window as unknown as { __TABULA_READY__: boolean }).__TABULA_READY__ = true;
 }
 
+/** Tell the server how this page came to load (a first visit, a reload, Back/Forward, the browser restoring a discarded tab), so an unexpected reload can be traced. */
+function reportLoad(): void {
+  const entry = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+  const body = { port: Number(location.port), page: `/${TOKEN}/`, how: entry?.type ?? "unknown", discarded: (document as unknown as { wasDiscarded?: boolean }).wasDiscarded ?? false };
+  void fetch("/api/loaded", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).catch(() => undefined);
+}
+
 export function App() {
   const [editor, setEditor] = useState<Editor | null>(null);
   const message = useValue(problem);
@@ -186,26 +386,21 @@ export function App() {
     let stopped = false;
     if (READ_ONLY) editor.updateInstanceState({ isReadonly: true });
     alignWhileDragging(editor);
-    const stopSync = keepCardsInSync(editor);
-    const stopEvents = listen(editor);
+    const stops = [keepCardsInSync(editor), listen(editor), releaseActiveCard(), wheelAlwaysMovesBoard(editor), ...(READ_ONLY ? [] : [takeContent(editor)])];
     void loadBoard().then((loaded) => {
       if (stopped) return;
       mirror(editor, loaded);
       if (SHOT_PAGE) void shoot(editor);
       else {
-        for (const page of loaded.pages) {
-          editor.setCurrentPage(pageIdOf(page.id));
-          fitCards(editor, false);
-        }
-        if (loaded.pages[0]) editor.setCurrentPage(pageIdOf(loaded.pages[0].id));
+        firstView(editor, loaded);
+        stops.push(keepView(editor));
       }
     });
     void loadComments();
-    void fetch("/api/loaded", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ port: Number(location.port) }) });
+    if (!SHOT_PAGE) reportLoad();
     return () => {
       stopped = true;
-      stopSync();
-      stopEvents();
+      for (const stop of stops) stop();
     };
   }, [editor]);
   return (
@@ -218,6 +413,7 @@ export function App() {
           <Rail editor={editor} />
           <Toolbar editor={editor} />
           <Panel editor={editor} />
+          <SearchDialog editor={editor} />
         </>
       ) : null}
       {message && !SHOT_PAGE ? <div className="problem">{message}</div> : null}

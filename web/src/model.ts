@@ -2,7 +2,7 @@
  * What the browser knows of the board, held in tldraw signals so every card and bar redraws when it changes, and the
  * calls that change it on the server.
  */
-import { atom } from "tldraw";
+import { atom, type TLPageId, type TLShapeId } from "tldraw";
 
 export type Variable = { type: "number"; min: number; max: number; step: number; value: number } | { type: "choice"; options: string[]; value: string };
 
@@ -16,6 +16,7 @@ export interface CardState {
   error: string | null;
   base: string | null;
   seconds: number | null;
+  run?: number;
 }
 
 export interface Card {
@@ -30,13 +31,32 @@ export interface Card {
   bind: string[];
   text?: string;
   control?: string;
+  embed?: string;
+  button?: string;
+  link?: string;
+  collapsed?: boolean;
+  fixed?: boolean;
+  section?: boolean;
+  cite?: string;
+  source?: string;
+  step?: number;
+  stack?: string;
+  /** When the file the card shows last changed (ms), so its frame reloads then and only then. */
+  version?: number | null;
   state: CardState;
+}
+
+export interface Arrow {
+  from: string;
+  to: string;
+  label?: string;
 }
 
 export interface Page {
   id: string;
   title: string;
   variables: Record<string, Variable>;
+  arrows?: Record<string, Arrow>;
   cards: Card[];
 }
 
@@ -95,11 +115,17 @@ export const tool = atom<Tool>("tool", "select");
 export const problem = atom<string | null>("problem", null);
 /** The comment opened in the panel: the only one whose box the canvas draws. */
 export const openComment = atom<string | null>("openComment", null);
+/** The card the user clicked into: it keeps the wheel and the pinch until the pointer leaves it or Escape is pressed. */
+export const activeCard = atom<string | null>("activeCard", null);
+/** The collapsed cards whose popout is open. */
+export const openPopouts = atom<string[]>("openPopouts", []);
+export const searching = atom<boolean>("searching", false);
 
 export const cardKey = (page: string, card: string) => `${page}/${card}`;
 
 async function call(method: string, path: string, body?: unknown): Promise<unknown> {
-  const res = await fetch(path.startsWith("/api/") ? BASE + path : path, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const url = path.startsWith("/api/") ? BASE + path : path.startsWith("/workspace/") ? path.slice("/workspace".length) : path;
+  const res = await fetch(url, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
   const answer = (await res.json()) as { error?: string; fix?: string };
   if (!res.ok) {
     problem.set(`${answer.error}${answer.fix ? ` (${answer.fix})` : ""}`);
@@ -127,8 +153,74 @@ export async function loadComments(): Promise<void> {
   comments.set((await call("GET", "/api/comments")) as BoardComment[]);
 }
 
-export const saveCard = (page: string, card: string, patch: Partial<Pick<Card, "x" | "y" | "w" | "h" | "title" | "text">>) =>
+export const saveCard = (page: string, card: string, patch: Partial<Pick<Card, "x" | "y" | "w" | "h" | "title" | "text">> & Record<string, unknown>) =>
   call("PATCH", `/api/pages/${page}/cards/${card}`, { ...patch, from: TAB });
+
+export const fitCard = (page: string, card: string, h: number) => call("PATCH", `/api/pages/${page}/cards/${card}`, { h, fit: true });
+
+export const reportOverflow = (page: string, card: string, content: number | null) => call("POST", `/api/pages/${page}/cards/${card}/overflow`, { content });
+
+export const restoreCard = (kept: string) => call("POST", "/api/trash/restore", { kept });
+
+export const stackCards = (page: string, name: string, cards: string[]) => call("POST", `/api/pages/${page}/stacks/${name}`, { cards });
+
+export const arrangeCards = (page: string, cards: string[], columns: number) => call("POST", `/api/pages/${page}/arrange`, { cards, columns, prefix: `column-${Date.now().toString(36)}` });
+
+export const addArrow = (page: string, from: string, to: string) => call("POST", `/api/pages/${page}/arrows`, { from, to });
+
+export const removeArrow = (page: string, id: string) => call("DELETE", `/api/pages/${page}/arrows/${id}`);
+
+export interface SearchHit {
+  id: string;
+  board: string;
+  boardTitle: string;
+  page: string;
+  pageTitle: string;
+  card: string;
+  title: string;
+  snippet: string;
+}
+
+/** Every board of the workspace; on the read-only address, this board alone. */
+export const searchCards = (query: string) => call("POST", READ_ONLY ? "/api/search" : "/workspace/api/search", { query }) as Promise<SearchHit[]>;
+
+export interface Citation {
+  key: string;
+  ok: boolean;
+  short?: string;
+  reference?: string;
+  title?: string;
+  doi?: string;
+  url?: string;
+  pdf?: string;
+  error?: string;
+}
+
+const citationCache = new Map<string, Promise<Citation>>();
+
+/** Each key resolved once per tab: the server looks it up (and keeps it) on first use. */
+export function citations(keys: string[]): Promise<Record<string, Citation>> {
+  const missing = keys.filter((key) => !citationCache.has(key));
+  if (missing.length) {
+    const asked = call("POST", "/api/citations", { keys: missing }).catch(() => ({})) as Promise<Record<string, Citation>>;
+    for (const key of missing) citationCache.set(key, asked.then((all) => all[key] ?? { key, ok: false, error: "the server gave no answer" }));
+  }
+  return Promise.all(keys.map(async (key) => [key, await citationCache.get(key)!] as const)).then((pairs) => Object.fromEntries(pairs));
+}
+
+export interface Preview {
+  title: string | null;
+  description: string | null;
+  image: string | null;
+  site: string;
+}
+
+export const preview = (url: string) => call("POST", "/api/preview", { url }) as Promise<Preview>;
+
+export async function uploadFile(page: string, file: File, at: { x: number; y: number }): Promise<void> {
+  const res = await fetch(`${BASE}/api/pages/${page}/upload?name=${encodeURIComponent(file.name)}&x=${Math.round(at.x)}&y=${Math.round(at.y)}`, { method: "POST", body: file });
+  if (!res.ok) problem.set(((await res.json()) as { error: string }).error);
+}
 
 export const saveVariable = (page: string, name: string, value: number | string) => call("PUT", `/api/pages/${page}/variables/${name}`, { value, from: TAB });
 
@@ -144,7 +236,9 @@ export function addControl(page: string, name: string, at: { x: number; y: numbe
 
 export const deletePage = (id: string) => call("DELETE", `/api/pages/${id}`);
 
-export const deleteCard = (page: string, card: string) => call("DELETE", `/api/pages/${page}/cards/${card}`);
+export const deleteCard = (page: string, card: string) => call("DELETE", `/api/pages/${page}/cards/${card}`) as Promise<{ removed: string; kept: string }>;
+
+export const addCard = (page: string, fields: Record<string, unknown>) => call("POST", `/api/pages/${page}/cards`, fields) as Promise<Card>;
 
 export const addPage = (id: string, title: string) => call("POST", "/api/pages", { id, title });
 
@@ -163,3 +257,7 @@ export function setValue(page: string, name: string, value: number | string): vo
   const all = values.get();
   values.set({ ...all, [page]: { ...all[page], [name]: value } });
 }
+
+export const pageIdOf = (page: string) => `page:${page}` as TLPageId;
+export const shapeIdOf = (page: string, card: string) => `shape:${page}__${card}` as TLShapeId;
+export const arrowIdOf = (page: string, arrow: string) => `shape:${page}__arrow__${arrow}` as TLShapeId;

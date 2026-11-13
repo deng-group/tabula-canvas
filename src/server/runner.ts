@@ -23,6 +23,8 @@ export interface CardState {
   outputKey: string | null;
   error: string | null;
   seconds: number | null;
+  /** Counts the finished runs, so a run that gives the same cache key still reloads the card's frame. */
+  run: number;
 }
 
 interface Slot {
@@ -63,7 +65,7 @@ export class Runner {
     const name = `${card.page}/${card.id}`;
     let slot = this.slots.get(name);
     if (!slot) {
-      slot = { state: { key: "", running: false, output: null, outputKey: null, error: null, seconds: null }, wanted: null, force: false };
+      slot = { state: { key: "", running: false, output: null, outputKey: null, error: null, seconds: null, run: 0 }, wanted: null, force: false };
       this.slots.set(name, slot);
     }
     return slot;
@@ -150,7 +152,7 @@ export class Runner {
     }
     if (output) {
       writeAtomic(join(outDir, "result.json"), `${JSON.stringify({ output, seconds, stderr: result.stderr })}\n`);
-      slot.state = { key, running: false, output, outputKey: key, error: null, seconds };
+      slot.state = { key, running: false, output, outputKey: key, error: null, seconds, run: slot.state.run + 1 };
     } else {
       slot.state = { ...slot.state, key, running: false, error: `${error}\n${result.stderr}`.trim(), seconds };
     }

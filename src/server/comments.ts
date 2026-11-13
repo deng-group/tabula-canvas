@@ -135,22 +135,27 @@ export class CommentStore {
 
   /** The region as the board shows it now, rendered by the board's own page in shot mode. */
   private async shoot(comment: BoardComment, name: string): Promise<string | null> {
+    return (await this.shot(comment.page, comment.region, join(this.dir(comment.id), name))) ? name : null;
+  }
+
+  /** A screenshot of a region of a page (the whole page when none is given) into `file`; false when none could be taken. */
+  async shot(pageId: string, region: Region | null, file: string): Promise<boolean> {
     this.browser ??= this.launch();
     const browser = await this.browser;
-    if (!browser) return null;
-    const box = comment.region ?? this.pageBounds(comment.page);
-    if (!box) return null;
+    if (!browser) return false;
+    const box = region ?? this.pageBounds(pageId);
+    if (!box) return false;
     const [x, y, w, h] = box;
     const scale = Math.min(2, 1600 / w, 1200 / h);
     const page = await browser.newPage({ viewport: { width: Math.ceil(w * scale), height: Math.ceil(h * scale) } });
     try {
-      await page.goto(`${this.base()}/?shot=${encodeURIComponent(comment.page)}&region=${x},${y},${w},${h}`, { waitUntil: "load" });
+      await page.goto(`${this.base()}/?shot=${encodeURIComponent(pageId)}&region=${x},${y},${w},${h}`, { waitUntil: "load" });
       await page.waitForFunction(() => (window as unknown as { __TABULA_READY__?: boolean }).__TABULA_READY__ === true, null, { timeout: 30_000 });
-      await page.screenshot({ path: join(this.dir(comment.id), name) });
-      return name;
+      await page.screenshot({ path: file });
+      return true;
     } catch (error) {
-      process.stderr.write(`no screenshot for comment ${comment.id}: ${(error as Error).message.split("\n")[0]}\n`);
-      return null;
+      process.stderr.write(`no screenshot of ${pageId}: ${(error as Error).message.split("\n")[0]}\n`);
+      return false;
     } finally {
       await page.close();
     }

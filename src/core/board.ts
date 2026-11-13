@@ -3,6 +3,7 @@
  * `page.json`, and one folder per card holding `card.json` and the card's script (README, "The board on disk").
  */
 import { z } from "zod";
+export { BARE_CITATION, canonicalKey, CITATION_GROUP, citationsIn, embedSource, groupKeys, LINK_TARGETS, parseLink, type LinkTarget } from "./refs.js";
 
 export const ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const id = z.string().regex(ID, "an id is lowercase letters, digits, _ or -, starting with a letter or digit");
@@ -35,7 +36,19 @@ export const boardFile = z
   .strict();
 export type BoardFile = z.infer<typeof boardFile>;
 
-export const pageFile = z.object({ title: z.string().min(1), variables: z.record(id, variable).default({}) }).strict();
+/** An arrow from one card to another on the same page, drawn by tldraw and bound to both cards. */
+export const arrow = z.object({ from: id, to: id, label: z.string().optional() }).strict();
+export type Arrow = z.infer<typeof arrow>;
+
+export const pageFile = z
+  .object({
+    title: z.string().min(1),
+    variables: z.record(id, variable).default({}),
+    arrows: z.record(id, arrow).optional(),
+    /** Column stacks by name: the cards whose `stack` names one sit in a column, in order of y, `gap` apart. */
+    stacks: z.record(id, z.object({ gap: z.number().nonnegative() }).strict()).optional(),
+  })
+  .strict();
 export type PageFile = z.infer<typeof pageFile>;
 
 export const cardFile = z
@@ -51,13 +64,39 @@ export const cardFile = z
     timeout: z.number().positive().default(300),
     text: z.string().optional(),
     control: id.optional(),
+    /** A web address or an absolute file path shown in a frame of its own, with no script: a PDF, a YouTube video, a page. */
+    embed: z.string().min(1).optional(),
+    /** A button's label; the button follows the card's link. */
+    button: z.string().min(1).optional(),
+    /** Where the card's link icon (or a button) goes: a link target (LINK_TARGETS). */
+    link: z.string().min(1).optional(),
+    /** Shown as its title alone; a click opens the output over the cards around it. */
+    collapsed: z.boolean().optional(),
+    /** Keep `h` as set: the card does not take the height of its content. */
+    fixed: z.boolean().optional(),
+    /** A titled region drawn behind the cards; moving it moves the cards inside it. */
+    section: z.boolean().optional(),
+    /** A paper card: any citation form (DOI, arXiv, PMID, ISBN, BibTeX key, paperbank id), shown as its full reference. */
+    cite: z.string().min(1).optional(),
+    /** A Markdown file a text block shows and follows: the block changes when the file does. */
+    source: z.string().min(1).optional(),
+    /** The card's place in the page's reading order: the arrow keys step through the cards by it. */
+    step: z.number().int().positive().optional(),
+    /** The column stack the card sits in (the page's `stacks`). */
+    stack: id.optional(),
   })
   .strict()
-  .refine((c) => c.text === undefined || c.control === undefined, { message: "a card is a text block or a control, not both" })
-  .refine((c) => (c.text === undefined && c.control === undefined) || (c.depends.length === 0 && c.bind.length === 0), {
-    message: "a text block or a control has no depends or bind",
-  });
+  .refine((c) => [c.text, c.control, c.embed, c.button, c.section || undefined, c.cite].filter((kind) => kind !== undefined).length <= 1, {
+    message: "a card is at most one of a text block, a control, an embed, a button, a section or a paper",
+  })
+  .refine((c) => runs(c) || (c.depends.length === 0 && c.bind.length === 0), {
+    message: "a text block, a control, an embed or a button has no depends or bind",
+  })
+  .refine((c) => c.button === undefined || c.link !== undefined, { message: "a button needs a link" })
+  .refine((c) => !c.collapsed || runs(c) || c.embed !== undefined || c.cite !== undefined, { message: "only a script card, an embed or a paper can be collapsed" })
+  .refine((c) => c.source === undefined || c.text !== undefined, { message: "only a text block follows a source file" });
 export type CardFile = z.infer<typeof cardFile>;
+
 
 const varRef = z.object({ $var: id }).strict();
 const position = z.union([z.number(), varRef]);
@@ -110,8 +149,16 @@ export const isText = (card: Pick<CardFile, "text">) => card.text !== undefined;
 /** A control card is the slider or select of one page variable, placed on the canvas like any card; it has no script. */
 export const isControl = (card: Pick<CardFile, "control">) => card.control !== undefined;
 
-/** Whether a card runs a script. */
-export const runs = (card: Pick<CardFile, "text" | "control">) => !isText(card) && !isControl(card);
+/** Whether a card runs a script: every card but a text block, a control, an embed and a button. */
+export function runs(card: { text?: string; control?: string; embed?: string; button?: string; section?: boolean; cite?: string }): boolean {
+  return card.text === undefined && card.control === undefined && card.embed === undefined && card.button === undefined && !card.section && card.cite === undefined;
+}
+
+/** The height a card takes on the page: a collapsed card shows its title bar alone. */
+export const COLLAPSED_H = 28;
+export const footprint = (card: Pick<CardFile, "h" | "collapsed">) => (card.collapsed ? COLLAPSED_H : card.h);
+
+
 
 export interface Card extends CardFile {
   id: string;

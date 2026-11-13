@@ -4,12 +4,24 @@
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
-  "bin": { "tabula": "bin/tabula" },
+  "bin": {
+    "tabula": "bin/tabula"
+  },
   "scripts": {
     "build:web": "cd web && bunx vite build",
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
+    "@citation-js/core": "^0.9.0",
+    "@citation-js/plugin-bibtex": "^0.9.0",
+    "@citation-js/plugin-csl": "^0.9.0",
+    "@citation-js/plugin-doi": "^0.9.0",
+    "@citation-js/plugin-isbn": "^0.5.0",
+    "@citation-js/plugin-pubmed": "^0.4.0",
+    "@citation-js/plugin-ris": "^0.9.0",
+    "@citation-js/plugin-wikidata": "^0.9.0",
+    "minisearch": "^7.2.0",
+    "open-graph-scraper": "^6.13.0",
     "zod": "^4.1.0"
   },
   "devDependencies": {

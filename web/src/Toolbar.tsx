@@ -1,12 +1,17 @@
 /**
  * The tools: Select (V) picks and drags cards, Hand (H) pans, Text (T) places a text block where you click,
- * Comment (C) draws a comment box, Delete (Delete or Backspace) removes the selected cards from the board.
+ * Comment (C) draws a comment box, Delete (Delete or Backspace) moves the selected cards to the board's trash, and
+ * Cmd/Ctrl+Z brings them back. Search (Cmd/Ctrl+K) finds a card on any board. On a page whose cards have steps, the
+ * arrow keys and the step buttons walk through them in order. With cards selected, a bar offers to stack them in a
+ * column, arrange them in columns, connect two of them, or copy a card's link.
  */
-import { Eye, Hand, Maximize, MessageSquare, Minus, MousePointer2, Plus, Trash2, Type, type LucideIcon } from "lucide-react";
-import { useEffect } from "react";
+import { ArrowRight, ChevronLeft, ChevronRight, Columns3, Eye, Hand, Link2, Maximize, MessageSquare, Minus, MousePointer2, Plus, Rows3, Search, Trash2, Type, type LucideIcon } from "lucide-react";
+import { useEffect, useState } from "react";
 import { useEditor, useValue, type Editor } from "tldraw";
 import { CARD, type CardShape } from "./CardShape";
-import { addTextCard, board, deleteCard, READ_ONLY, tool, type Tool } from "./model";
+import { addArrow, addTextCard, arrangeCards, board, deleteCard, READ_ONLY, restoreCard, searching, stackCards, tool, type Tool } from "./model";
+import { addressOf, goTo } from "./navigate";
+import { pushUndo, redo, undo } from "./undo";
 
 const ALL_TOOLS: { tool: Tool; label: string; key: string; icon: LucideIcon }[] = [
   { tool: "select", label: "Select", key: "v", icon: MousePointer2 },
@@ -56,7 +61,33 @@ function removeSelected(editor: Editor): void {
   const cards = selectedCards(editor);
   if (!cards.length) return;
   editor.selectNone();
-  for (const card of cards) void deleteCard(card.props.page, card.props.card);
+  for (const card of cards)
+    void deleteCard(card.props.page, card.props.card).then(({ kept }) => {
+      let current = kept;
+      pushUndo({
+        undo: () => void restoreCard(current),
+        redo: () => void deleteCard(card.props.page, card.props.card).then((again) => (current = again.kept)),
+      });
+    });
+}
+
+const pageOf = (editor: Editor) => editor.getCurrentPageId().slice("page:".length);
+
+/** The cards of the current page that have a step, in step order. */
+function steps(editor: Editor): { id: string; step: number }[] {
+  const page = board.get()?.pages.find((p) => p.id === pageOf(editor));
+  const found: { id: string; step: number }[] = [];
+  for (const card of page?.cards ?? []) if (card.step) found.push({ id: card.id, step: card.step });
+  return found.sort((a, b) => a.step - b.step);
+}
+
+let stepAt = -1;
+
+function walk(editor: Editor, by: number): void {
+  const path = steps(editor);
+  if (!path.length) return;
+  stepAt = Math.max(0, Math.min(path.length - 1, stepAt + by));
+  goTo(editor, pageOf(editor), path[stepAt]!.id);
 }
 
 export function Toolbar({ editor }: { editor: Editor }) {
@@ -66,6 +97,11 @@ export function Toolbar({ editor }: { editor: Editor }) {
     const onKey = (event: KeyboardEvent) => {
       if (typing() || editor.getEditingShapeId()) return;
       const command = event.metaKey || event.ctrlKey;
+      if (command && event.key.toLowerCase() === "k") return (event.preventDefault(), searching.set(true));
+      if (command && !READ_ONLY && ((event.key.toLowerCase() === "z" && event.shiftKey) || event.key.toLowerCase() === "y")) return (event.preventDefault(), event.stopPropagation(), void redo());
+      if (command && !READ_ONLY && event.key.toLowerCase() === "z") return (event.preventDefault(), event.stopPropagation(), void undo());
+      if (!command && !editor.getSelectedShapeIds().length && (event.key === "ArrowRight" || event.key === "ArrowLeft") && steps(editor).length)
+        return (event.preventDefault(), walk(editor, event.key === "ArrowRight" ? 1 : -1));
       if (command && (event.key === "=" || event.key === "+")) return (event.preventDefault(), void editor.zoomIn(undefined, { animation: { duration: ZOOM_MS } }));
       if (command && event.key === "-") return (event.preventDefault(), void editor.zoomOut(undefined, { animation: { duration: ZOOM_MS } }));
       if (command && event.key === "0") return (event.preventDefault(), void editor.resetZoom(undefined, { animation: { duration: ZOOM_MS } }));
@@ -107,7 +143,74 @@ export function Toolbar({ editor }: { editor: Editor }) {
         </button>
       )}
       <span className="rule vertical" />
+      <button className="icon-button" aria-label="Search" data-tip="Search  ⌘K" onClick={() => searching.set(true)}>
+        <Search size={16} strokeWidth={1.75} />
+      </button>
+      <Story editor={editor} />
+      <span className="rule vertical" />
       <Zoom editor={editor} />
+      {READ_ONLY ? null : <SelectionBar editor={editor} />}
+    </div>
+  );
+}
+
+/** Previous and next step, and where in the path the view is, on a page whose cards have steps. */
+function Story({ editor }: { editor: Editor }) {
+  const count = useValue("steps", () => (board.get(), editor.getCurrentPageId(), steps(editor).length), [editor]);
+  if (!count) return null;
+  return (
+    <div className="story" role="group" aria-label="Steps">
+      <button className="icon-button" aria-label="Previous step" data-tip="Previous  ←" onClick={() => walk(editor, -1)}>
+        <ChevronLeft size={16} strokeWidth={1.75} />
+      </button>
+      <span className="story-count">{stepAt >= 0 ? `${stepAt + 1} / ${count}` : `${count} steps`}</span>
+      <button className="icon-button" aria-label="Next step" data-tip="Next  →" onClick={() => walk(editor, 1)}>
+        <ChevronRight size={16} strokeWidth={1.75} />
+      </button>
+    </div>
+  );
+}
+
+/** What can be done with the selected cards. */
+function SelectionBar({ editor }: { editor: Editor }) {
+  const ids = useValue("selected ids", () => selectedCards(editor).map((c) => c.props.card).join(","), [editor]);
+  const [copied, setCopied] = useState(false);
+  if (!ids) return null;
+  const cards = ids.split(",");
+  const page = pageOf(editor);
+  return (
+    <div className="selection-bar pane" role="toolbar" aria-label="Selected cards">
+      {cards.length > 1 ? (
+        <button className="text-button" onClick={() => void stackCards(page, `stack-${Date.now().toString(36)}`, cards)}>
+          <Rows3 size={15} strokeWidth={1.75} />
+          Stack
+        </button>
+      ) : null}
+      {cards.length > 2 ? (
+        <button className="text-button" onClick={() => void arrangeCards(page, cards, Math.ceil(Math.sqrt(cards.length)))}>
+          <Columns3 size={15} strokeWidth={1.75} />
+          Arrange
+        </button>
+      ) : null}
+      {cards.length === 2 ? (
+        <button className="text-button" onClick={() => void addArrow(page, cards[0]!, cards[1]!)}>
+          <ArrowRight size={15} strokeWidth={1.75} />
+          Connect
+        </button>
+      ) : null}
+      {cards.length === 1 ? (
+        <button
+          className="text-button"
+          onClick={() => {
+            void navigator.clipboard?.writeText(addressOf(page, cards[0]));
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1200);
+          }}
+        >
+          <Link2 size={15} strokeWidth={1.75} />
+          {copied ? "Copied" : "Copy link"}
+        </button>
+      ) : null}
     </div>
   );
 }

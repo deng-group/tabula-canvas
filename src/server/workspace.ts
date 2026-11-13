@@ -17,7 +17,8 @@ import { connect, createServer as createTcpServer } from "node:net";
 import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Refused, TOKEN } from "../core/board.js";
-import { BoardApp } from "./boardapp.js";
+import { BoardApp, searchIn, type SearchEntry } from "./boardapp.js";
+import { Citations } from "./citations.js";
 import { Events, forbidden, notFound, Routes, sendFile, text } from "./http.js";
 import { BoardStore, writeAtomic } from "./store.js";
 
@@ -81,8 +82,28 @@ export class WorkspaceServer {
     this.single = !existsSync(join(root, WORKSPACE_FILE));
     if (this.single && !existsSync(join(root, "board.json")))
       throw new Refused(`${root} is neither a workspace (tabula.json) nor a board (board.json)`, `tabula init ${root}, or tabula new ${root} --title "<title>"`);
+    this.citations = new Citations(root, this.config());
     this.scan();
     this.defineRoutes();
+  }
+
+  readonly citations: Citations;
+
+  /** The workspace's tabula.json (a lone board: its board.json), for settings such as `paperbank`. */
+  private config(): Record<string, any> {
+    const file = join(this.root, this.single ? "board.json" : WORKSPACE_FILE);
+    try {
+      return JSON.parse(readFileSync(file, "utf8")) as Record<string, any>;
+    } catch {
+      return {};
+    }
+  }
+
+  /** Cards of every board matching the words, best first. */
+  search(query: string) {
+    const entries: SearchEntry[] = [];
+    for (const { app } of this.boards.values()) if (!app.store.board.archived) entries.push(...app.searchEntries());
+    return searchIn(entries, query);
   }
 
   private origin = () => `http://127.0.0.1:${this.port}`;
@@ -130,7 +151,7 @@ export class WorkspaceServer {
         seen.add(token);
         continue;
       }
-      const app = new BoardApp(dir, this.origin);
+      const app = new BoardApp(dir, this.origin, { boards: () => [...this.boards.keys()], citations: this.citations, bibFiles: [join(this.root, "references.bib")] });
       const clash = this.boards.get(app.token);
       if (clash) throw new Refused(`${dir} and ${clash.dir} carry the same token ${app.token}`, `delete "token" from one of their board.json files`);
       this.boards.set(app.token, { app, dir, project });
@@ -246,6 +267,7 @@ export class WorkspaceServer {
   private defineRoutes(): void {
     this.routes.on("GET", "/api/workspace", () => ({ name: this.name, root: this.root, single: this.single }));
     this.routes.on("GET", "/api/boards", () => this.rows());
+    this.routes.on("POST", "/api/search", (_p, body) => this.search(text(body.query, "query", 'tabula search "<words>"')));
     this.routes.on("GET", "/api/projects", () => this.projects());
     this.routes.on("POST", "/api/projects", (_p, body) => this.createProject(text(body.name, "name", 'tabula project create "<name>"')));
     this.routes.on("POST", "/api/boards", (_p, body) =>
@@ -274,6 +296,7 @@ export class WorkspaceServer {
     this.routes.on("POST", "/api/loaded", (_p, body) => {
       const port = Number(body.port);
       this.loads.set(port, (this.loads.get(port) ?? 0) + 1);
+      console.log(`${new Date().toISOString()} ${typeof body.page === "string" ? body.page : "/"} loaded: ${typeof body.how === "string" ? body.how : "unknown"}${body.discarded ? ", after the browser discarded the tab" : ""}`);
       return { ok: true };
     });
     this.routes.on("POST", "/api/open-port", () => this.openRelay());

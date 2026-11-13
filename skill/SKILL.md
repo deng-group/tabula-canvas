@@ -1,6 +1,6 @@
 ---
 name: tabula
-description: Build and drive a tabula board: a tldraw canvas of live cards (charts, tables, images, HTML, text blocks, slider and select controls) on titled pages, where page variables rerun or move the cards that depend on them, and the user's region comments reach you through `tabula watch`. Use when the user asks for a board, a canvas, a moodboard or a linked workspace of plots, tables and viewers, mentions tabula or board.json, or comments on a board.
+description: Build and drive a tabula board: a tldraw mood board of live cards (charts, tables, images, HTML, Markdown text blocks with citations, PDFs, videos, papers, buttons, links, sections, arrows, slider and select controls) on titled pages, built in one call with `tabula apply` and checked with `tabula outline` and `tabula check`, where page variables rerun or move the cards that depend on them, and the user's region comments reach you through `tabula watch`. Use when the user asks for a board, a canvas, a moodboard or a linked workspace of plots, tables and viewers, mentions tabula or board.json, or comments on a board.
 ---
 
 # Building a tabula board
@@ -44,21 +44,95 @@ create "<name>"`, `tabula board move --into <project> | --out`, `tabula board ar
 deleted with `tabula page rm <id>` (its folder goes to the board's `.tabula/trash/`). Never delete a board's folder;
 archive it.
 
-## A board in six commands
+## A board in one call
+
+Build or change a whole board with one plan file: pages, variables, stacks, cards and arrows. Cards that exist are
+changed, new ones made; with `--prune` the cards a listed page holds but the plan does not go to the trash. Paths in the
+plan (`script`, `html`, `file`, `source`) are relative to the plan file.
+
+```json
+{"pages": [{"id": "bands", "title": "Four bands",
+  "variables": {"image": {"type": "number", "min": 0, "max": 20, "value": 0}},
+  "stacks": {"left": {"gap": 24}},
+  "cards": [
+    {"id": "h1", "text": "## Barriers", "stack": "left", "x": 0, "y": 0, "w": 640},
+    {"id": "energy", "title": "Energy along each band", "script": "energy.py", "depends": ["image"], "stack": "left"},
+    {"id": "notes", "source": "notes.md", "stack": "left"},
+    {"id": "viewer", "title": "Band viewer", "html": "viewer.html", "rightOf": "energy", "collapsed": true},
+    {"id": "paper", "cite": "10.1126/sciadv.ade1473", "rightOf": "h1"},
+    {"id": "next", "button": "Next: the MD runs", "link": "md", "below": "paper"}
+  ],
+  "arrows": [{"from": "energy", "to": "paper", "label": "compare"}]}]}
+```
+
+```bash
+tabula apply plan.json             # prints what was made, changed, removed
+tabula outline                     # one line per card: id, kind, box, stack, step, link, state
+tabula check                       # overlaps, cut-off content, broken links, failed cards, missing files, unresolved citations; each with its fix; exit 1 if any
+tabula shot --page bands [--card energy]   # a PNG of the page or one card, as the user sees it
+```
+
+Read `outline` and `check`, not `show`, unless you need the full JSON. Look at a `shot` before telling the user a board
+is done.
+
+## Placing cards
+
+Never compute coordinates you do not need: `--below <card>`, `--right-of <card>` (`below`, `rightOf` in a plan), or
+`--stack <name>` (the foot of that column) place a card; `--gap` sets the space (24). Without any, a card goes below
+every card of the page. Width defaults to the anchor's (else 400). Height is never needed: every card takes the height
+of its content (HTML, table, image, text, paper), and the cards below it move to keep their gaps. `--fixed` keeps a set
+`--h` (charts, viewers that fill their frame); `tabula check` reports a fixed card whose content is cut off.
+
+- Columns: `tabula stack set <name> a,b,c [--gap 24]` lines cards up in that order; `tabula stack rm <name>` frees them.
+  `tabula arrange a,b,c,d,e --columns 2` deals cards into columns, each into the shortest (a masonry layout).
+- Sections: `tabula section add <id> --title "..." --x --y --w --h` draws a titled region behind cards; moving it moves
+  the cards inside.
+- Arrows: `tabula arrow add <from> <to> [--title label]`, `tabula arrow rm <id>` (ids in `outline`).
+- Steps: `--step N` on cards gives the page a reading order; the user walks it with the arrow keys.
+
+## Card kinds
+
+| Kind | Command | Shows |
+|---|---|---|
+| script | `card add <id> --script s.py` | its output: chart, table, image or HTML (below) |
+| static page | `card add <id> --html page.html` | an HTML file, followed: the card reloads when the file changes |
+| text | `text add <id> --text "<markdown>"` or `--file notes.md` | Markdown with citations (below); `--file` follows the file |
+| embed | `embed add <id> --file x.pdf` or `--url <address>` | a PDF, image, video, YouTube video, or a link preview of any page |
+| paper | `paper add <id> --cite <any citation form>` | the full reference, its DOI and the library PDF |
+| button | `button add <id> --label "..." --link <target>` | one click goes to the target |
+| control | `var add` / `control add` | a variable's slider or select |
+| section | `section add <id> --title "..."` | a titled region behind cards |
+
+On any card: `--link <target>` puts a link icon by the title (a target is `https://...`, `<page>`, `<page>/<card>`,
+`<board token>`, `<board token>/<page>` or `<board token>/<page>/<card>`; `tabula boards` lists the tokens);
+`--collapsed` (script cards, embeds, papers) shows the title alone and opens the content over the cards around it on a
+click; `--title` takes `$math$`. `tabula card rm` moves a card to the trash; `tabula card restore <id>` or `tabula
+trash` and `tabula trash restore <name>` bring it back. Prefer a static `--html` card or a text block over a script that
+only prints a fixed page.
+
+## Citations
+
+Text blocks read citations in any form and resolve them (Citation.js, and the user's paperbank library when the
+workspace names one): `[@doi:10.1126/sciadv.ade1473]`, `[@a; @b, p. 5]`, a bare DOI or doi.org address,
+`arXiv:2401.12345`, `pmid:123`, `PMC123`, `isbn:...`, `[@pb:<paperbank id>]`, a key from the board's `references.bib`,
+or `[@Evans2022]` when exactly one library paper matches. Each shows as "(Evans et al., 2022, p. 5)", opens its full
+reference on a click and is listed at the end of the block. Cite by DOI when you can; `tabula check` names any citation
+that does not resolve. `tabula refs [--format ris]` prints every citation of the board as BibTeX or RIS.
+
+## A board command by command
 
 ```bash
 tabula new boards/neb --title "NEB bands"            # then edit board.json: "python": "<interpreter>" if not python3
 cd boards/neb && tabula serve --open                 # start the server, open the board in the user's browser
 tabula page add bands --title "Four bands"
-tabula var add image --number 0,20,1 --value 0 --x 0 --y 420 --w 520 --h 64   # the variable and its slider card
-tabula card add energy --title "Energy along each band" --script energy.py --x 0 --y 0 --w 640 --h 400
-tabula text add note --text "Barrier from the CI-NEB image" --x 680 --y 0 --w 400 --h 80
+tabula var add image --number 0,20,1 --value 0       # the variable and its slider card
+tabula card add energy --title "Energy along each band" --script energy.py --w 640
+tabula text add note --text "Barrier from the CI-NEB image [@doi:10.1063/1.1329672]" --right-of energy --w 400
 ```
 
-Positions and sizes are page units (pixels at 100%); every card, control and text block is placed by its `--x --y --w
---h`, and the user can drag and resize any of them. A variable's control is a card like the others: `var add` puts one
-below the page's cards unless given a box or `--no-control`; `tabula control add <id> --var <name> --x .. --y .. --w ..
---h ..` places another.
+Positions and sizes are page units (pixels at 100%); the user can drag and resize any card. A variable's control is a
+card like the others: `var add` puts one below the page's cards unless given a box or `--no-control`; `tabula control
+add <id> --var <name>` places another.
 
 ## The card script
 
@@ -89,9 +163,10 @@ tabula var set image 12
 tabula card set energy --script energy.py           # new script: reruns
 tabula card set energy --x 0 --y 0 --w 800 --h 500  # move or resize
 tabula text set note --text "..."
-tabula card rm note                                 # cards, text blocks and controls alike
+tabula card rm note                                 # any card; it goes to the trash (tabula card restore note)
 tabula card run energy                              # rerun, ignoring the cache
-tabula show                                         # the whole board as JSON
+tabula show                                         # the whole board as JSON (prefer tabula outline)
+tabula search "barrier"                             # cards of every board by their words
 ```
 
 ## The user's comments
@@ -114,8 +189,10 @@ refused).
 
 ## In the browser
 
-The user selects and drags (V), pans (H, two-finger scroll), zooms (pinch, Cmd/Ctrl +/-, Shift 1 to fit), writes text
-blocks (T, double-click to edit), comments (C) and deletes (Delete). The left panel lists the pages and the current
+The user selects and drags (V), pans (H, two-finger scroll over anything, cards included), zooms (pinch, Cmd/Ctrl +/-,
+Shift 1 to fit), clicks into a card to scroll inside it, writes text blocks (T, double-click to edit), comments (C),
+deletes (Delete) and undoes (Cmd/Ctrl+Z), searches (Cmd/Ctrl+K), drops or pastes files, addresses, DOIs and words onto
+the board, follows links and buttons (Back returns), and stacks, arranges, connects or copies the link of selected cards. The left panel lists the pages and the current
 page's variables; the right panel holds the page's comments and the Board (Queue, Answered, Held, Done).
 
 ## The read-only address

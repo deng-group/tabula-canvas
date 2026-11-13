@@ -3,7 +3,7 @@
  * every write goes to a temporary name and is renamed into place, so a reader never sees half a file.
  */
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   boardFile,
@@ -12,6 +12,7 @@ import {
   pageFile,
   parseRecord,
   Refused,
+  runs,
   undeclared,
   variable as variableSchema,
   withValue,
@@ -198,8 +199,11 @@ export class BoardStore {
     const file = parseRecord(cardFile, raw, `card ${cardId}`, "tabula card add --help");
     this.checkNames(file, page, cardId);
     const card: Card = { id: cardId, page: pageId, ...file };
-    if (card.text === undefined && card.control === undefined && script === null)
-      throw new Refused(`card ${cardId} needs a script, text for a text block, or a variable for a control`, `tabula card add ${cardId} --script <file.py> ..., tabula text add ${cardId} --text "<words>" ..., or tabula control add ${cardId} --var <name> ...`);
+    if (runs(card) && script === null)
+      throw new Refused(
+        `card ${cardId} needs a script, text for a text block, a variable for a control, an address or file to embed, or a button label`,
+        `tabula card add ${cardId} --script <file.py> ..., tabula text add ${cardId} --text "<words>" ..., tabula control add ${cardId} --var <name> ..., tabula embed add ${cardId} --url <address> ..., or tabula button add ${cardId} --label <words> --link <target> ...`,
+      );
     mkdirSync(this.cardDir(pageId, cardId), { recursive: true });
     if (script !== null) writeAtomic(join(this.cardDir(pageId, cardId), card.script), script);
     this.writeCard(card);
@@ -219,10 +223,53 @@ export class BoardStore {
     return card;
   }
 
-  removeCard(pageId: string, cardId: string): void {
+  /** Take a card off its page. Its folder moves to `.tabula/trash/cards/`, so `restoreCard` can bring it back; the name kept there is returned. */
+  removeCard(pageId: string, cardId: string): string {
     this.card(pageId, cardId);
-    rmSync(this.cardDir(pageId, cardId), { recursive: true, force: true });
+    const trash = join(this.root, ".tabula", "trash", "cards");
+    mkdirSync(trash, { recursive: true });
+    const kept = `${pageId}__${cardId}__${new Date().toISOString().replace(/[:.]/g, "-")}`;
+    renameSync(this.cardDir(pageId, cardId), join(trash, kept));
     this.cards.get(pageId)!.delete(cardId);
+    const page = this.page(pageId);
+    if (page.arrows) {
+      for (const [id, arrow] of Object.entries(page.arrows)) if (arrow.from === cardId || arrow.to === cardId) delete page.arrows[id];
+      this.writePage(page);
+    }
+    return kept;
+  }
+
+  /** The cards in the trash, newest first: the name kept there, its page and its id. */
+  trashed(): { kept: string; page: string; card: string }[] {
+    const trash = join(this.root, ".tabula", "trash", "cards");
+    const found: { kept: string; page: string; card: string }[] = [];
+    if (!existsSync(trash)) return found;
+    for (const kept of readdirSync(trash).sort().reverse()) {
+      const [page, card] = kept.split("__");
+      if (page && card) found.push({ kept, page, card });
+    }
+    return found;
+  }
+
+  /** Put a trashed card back on its page, where it was. */
+  restoreCard(kept: string): Card {
+    const entry = this.trashed().find((t) => t.kept === kept);
+    if (!entry) throw new Refused(`nothing in the trash is called ${kept}`, "tabula trash  # lists what can be restored");
+    this.page(entry.page);
+    if (this.cards.get(entry.page)!.has(entry.card)) throw new Refused(`page ${entry.page} has a card ${entry.card} again`, `tabula card rm ${entry.card} --page ${entry.page}, then restore`);
+    renameSync(join(this.root, ".tabula", "trash", "cards", kept), this.cardDir(entry.page, entry.card));
+    const path = join(this.cardDir(entry.page, entry.card), "card.json");
+    const card: Card = { id: entry.card, page: entry.page, ...parseRecord(cardFile, readJson(path), path, `fix ${path}`) };
+    this.cards.get(entry.page)!.set(entry.card, card);
+    return card;
+  }
+
+  /** Change a page's arrows or stacks. */
+  updatePage(pageId: string, patch: Partial<Pick<Page, "arrows" | "stacks">>): Page {
+    const page = this.page(pageId);
+    Object.assign(page, patch);
+    this.writePage(page);
+    return page;
   }
 
   scriptOf(card: Card): Uint8Array {
