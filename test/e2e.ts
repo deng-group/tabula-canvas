@@ -468,6 +468,11 @@ try {
   await sorter.waitForFunction(() => document.querySelectorAll(".rail-row-wrap")[2]?.textContent === "One", null, { timeout: 5_000 });
   const savedOrder = (JSON.parse(readFileSync(join(alphaDir, "board.json"), "utf8")) as { pages: string[] }).pages;
   check("dropping a page row saves the new page order", savedOrder.join(",") === "two,three,one", savedOrder.join(","));
+  const copyShut = await sorter.locator(".panel-copy").boundingBox();
+  await sorter.locator(".panel-toggle").click();
+  await sorter.waitForTimeout(300);
+  const copyOpen = await sorter.locator(".panel-copy").boundingBox();
+  check("the right panel's Copy page link shows open and shut, in one place", !!copyShut && !!copyOpen && copyShut.x === copyOpen.x && copyShut.y === copyOpen.y, `${JSON.stringify(copyShut)} ${JSON.stringify(copyOpen)}`);
   await sorter.close();
   spawnSync(TABULA, ["stop", wsRoot], { encoding: "utf8" });
   rmSync(wsDir, { recursive: true, force: true });

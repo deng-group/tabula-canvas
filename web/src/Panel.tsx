@@ -265,6 +265,16 @@ export function Panel({ editor }: { editor: Editor }) {
   };
   return (
     <>
+      <button
+        className={open ? "panel-copy" : "panel-copy shut"}
+        aria-label="Copy page link"
+        onClick={() => {
+          void copyText(`${TOKEN}/${page}`);
+          say(`Copied ${TOKEN}/${page}`);
+        }}
+      >
+        <Link2 size={16} strokeWidth={1.75} />
+      </button>
       <button className={open ? "panel-toggle" : "panel-toggle shut"} aria-label={open ? "Hide comments" : "Show comments"} aria-expanded={open} onClick={toggle}>
         <PanelRight size={16} strokeWidth={1.75} />
       </button>
@@ -280,17 +290,6 @@ export function Panel({ editor }: { editor: Editor }) {
               Board
             </button>
           </nav>
-          <button
-            className="icon-button panel-copy"
-            aria-label="Copy page link"
-            data-tip="Copy page link"
-            onClick={() => {
-              void copyText(`${TOKEN}/${page}`);
-              say(`Copied ${TOKEN}/${page}`);
-            }}
-          >
-            <Link2 size={16} strokeWidth={1.75} />
-          </button>
         </header>
         <div className="panel-body">{tab === "comments" ? <CommentsTab editor={editor} /> : <BoardTab editor={editor} onOpen={() => setTab("comments")} />}</div>
       </aside>
