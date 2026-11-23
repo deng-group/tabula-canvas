@@ -257,13 +257,13 @@ try {
   const titled = await page.evaluate(() => [...document.querySelectorAll("[title]")].map((el) => el.outerHTML.slice(0, 160)));
   check("no element has a title attribute", titled.length === 0, titled.join(" | "));
 
-  // Copy page link puts <token>/<page> on the clipboard.
+  // Copy page reference puts a sentence naming the tabula board and page, with its <token>/<page> link, on the clipboard.
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   const mainRow = page.locator(".rail-row-wrap", { hasText: "Main" });
   await mainRow.hover();
-  await mainRow.getByRole("button", { name: "Copy page link" }).click();
+  await mainRow.getByRole("button", { name: "Copy page reference" }).click();
   const clipped = await page.evaluate(() => navigator.clipboard.readText());
-  check("Copy page link puts <token>/<page> on the clipboard", clipped === `${token}/main`, clipped);
+  check("Copy page reference puts a tabula sentence with <token>/<page> on the clipboard", clipped.startsWith('This is the tabula page "Main" (page id main)') && clipped.includes(`as ${token}/main.`) && clipped.includes("tabula outline --page main"), clipped);
 
   // The home button goes to the workspace home, and the board is reached again after.
   await page.getByRole("button", { name: "Back to the workspace home" }).click();
@@ -472,7 +472,7 @@ try {
   await sorter.locator(".panel-toggle").click();
   await sorter.waitForTimeout(300);
   const copyOpen = await sorter.locator(".panel-copy").boundingBox();
-  check("the right panel's Copy page link shows open and shut, in one place", !!copyShut && !!copyOpen && copyShut.x === copyOpen.x && copyShut.y === copyOpen.y, `${JSON.stringify(copyShut)} ${JSON.stringify(copyOpen)}`);
+  check("the right panel's Copy page reference shows open and shut, in one place", !!copyShut && !!copyOpen && copyShut.x === copyOpen.x && copyShut.y === copyOpen.y, `${JSON.stringify(copyShut)} ${JSON.stringify(copyOpen)}`);
   await sorter.close();
   spawnSync(TABULA, ["stop", wsRoot], { encoding: "utf8" });
   rmSync(wsDir, { recursive: true, force: true });

@@ -165,6 +165,19 @@ export async function copyText(text: string): Promise<void> {
   area.remove();
 }
 
+/** A sentence an agent can act on: which tabula board and page this is, the link target that reaches it, and the commands that read it. */
+export function pageReference(pageId: string): string {
+  const current = board.get();
+  const pageTitle = current?.pages.find((p) => p.id === pageId)?.title ?? pageId;
+  return `This is the tabula page "${pageTitle}" (page id ${pageId}) on the tabula board "${current?.title ?? TOKEN}" (board token ${TOKEN}). Link to it from any board of the workspace as ${TOKEN}/${pageId}. To read it, find the board's folder with \`tabula boards\` and run \`tabula outline --page ${pageId}\` there.`;
+}
+
+/** Copy the page's reference sentence and confirm it with the pill. */
+export function copyPageReference(pageId: string): void {
+  void copyText(pageReference(pageId));
+  say(`Copied a reference to the tabula page "${board.get()?.pages.find((p) => p.id === pageId)?.title ?? pageId}"`);
+}
+
 /** Raise the transient confirmation pill; the newest copy replaces the last. */
 export function say(text: string): void {
   notice.set({ id: ++noticeSeq, text });

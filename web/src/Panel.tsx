@@ -12,11 +12,11 @@
 import { closestCorners, DndContext, DragOverlay, PointerSensor, useDroppable, useSensor, useSensors, type DragEndEvent, type DragStartEvent } from "@dnd-kit/core";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Check, ChevronRight, KanbanSquare, Link2, MessageSquare, PanelRight } from "lucide-react";
+import { Check, ChevronRight, KanbanSquare, Copy, MessageSquare, PanelRight } from "lucide-react";
 import { CommentInput } from "./CommentInput";
 import { useEffect, useRef, useState } from "react";
 import { useValue, type Editor } from "tldraw";
-import { addComment, BASE, board, comments, moveComment, openComment, rankOf, READ_ONLY, replyComment, resolveComment, say, TOKEN, copyText, type BoardComment, type CommentStatus } from "./model";
+import { addComment, BASE, board, comments, moveComment, openComment, rankOf, READ_ONLY, replyComment, resolveComment, say, type BoardComment, type CommentStatus, copyPageReference } from "./model";
 
 const OPEN_KEY = "tabula.panel";
 const WIDTH_KEY = "tabula.panel.width";
@@ -267,13 +267,12 @@ export function Panel({ editor }: { editor: Editor }) {
     <>
       <button
         className={open ? "panel-copy" : "panel-copy shut"}
-        aria-label="Copy page link"
+        aria-label="Copy page reference"
         onClick={() => {
-          void copyText(`${TOKEN}/${page}`);
-          say(`Copied ${TOKEN}/${page}`);
+          copyPageReference(page);
         }}
       >
-        <Link2 size={16} strokeWidth={1.75} />
+        <Copy size={16} strokeWidth={1.75} />
       </button>
       <button className={open ? "panel-toggle" : "panel-toggle shut"} aria-label={open ? "Hide comments" : "Show comments"} aria-expanded={open} onClick={toggle}>
         <PanelRight size={16} strokeWidth={1.75} />

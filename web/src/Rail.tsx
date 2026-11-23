@@ -4,13 +4,13 @@
  * renamed by a double-click, added at the foot. Under the pages, the current page's variables, each with a button to
  * put its control on the canvas when it has none there.
  */
-import { Check, House, Link2, PanelLeft, Plus, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { Check, House, Copy, PanelLeft, Plus, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { closestCenter, DndContext, PointerSensor, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { arrayMove, SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { useEffect, useRef, useState } from "react";
 import { useValue, type Editor } from "tldraw";
-import { addControl, addPage, board, copyText, deletePage, movePage, READ_ONLY, renamePage, say, TOKEN, values } from "./model";
+import { addControl, addPage, board, deletePage, movePage, READ_ONLY, renamePage, say, values, copyPageReference } from "./model";
 
 const SLIDE = { duration: 200, easing: "cubic-bezier(0.16, 1, 0.3, 1)" };
 
@@ -96,14 +96,13 @@ function PageRow({ editor, id, title, current }: { editor: Editor; id: string; t
         <>
           <button
             className="icon-button small rail-row-copy"
-            aria-label="Copy page link"
-            data-tip="Copy page link"
+            aria-label="Copy page reference"
+            data-tip="Copy page reference"
             onClick={() => {
-              void copyText(`${TOKEN}/${id}`);
-              say(`Copied ${TOKEN}/${id}`);
+              copyPageReference(id);
             }}
           >
-            <Link2 size={13} strokeWidth={1.75} />
+            <Copy size={13} strokeWidth={1.75} />
           </button>
           <button className="icon-button small rail-row-delete" aria-label={`Delete page ${title}`} onClick={() => setConfirming(true)}>
             <Trash2 size={13} strokeWidth={1.75} />
