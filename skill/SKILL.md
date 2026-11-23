@@ -46,6 +46,16 @@ view.export(Path(request["out_dir"]) / "view.html")
 print(json.dumps({"html": "view.html"}))
 ```
 
+Every cavitas viewer on a board follows three defaults (user, 2026-11-24):
+
+- **It carries the energy of every frame in its properties.** Pass `properties={"energy": [...]}` (one value per frame, eV) unless the frames already carry it (an ASE calculator, `info["energy"]`, a pymatgen `Vasprun`); a viewer whose Properties panel says "These frames carry no energy" is not done.
+- **The settings panel starts closed:** `panel_open=False`.
+- **No buttons over the picture:** `show_chrome=False`.
+
+```python
+view = cavitas.View(trajectory, properties={"energy": energies}, panel_open=False, show_chrome=False, camera_view="x", camera_projection="orthographic", height=560)
+```
+
 ## The paper look
 
 `tabula board set --look paper` draws cards as figures in a paper: no border, background or title bar, a white page,
