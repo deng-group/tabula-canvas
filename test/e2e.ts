@@ -238,6 +238,38 @@ try {
   check("the pages panel collapses", !(await page.locator(".rail").isVisible()));
   await page.getByRole("button", { name: "Show pages" }).click();
   await page.waitForTimeout(400);
+
+  // The panels slide with cavitas's duration and easing (read from the stylesheet, not guessed).
+  const panelMotion = await page.evaluate(() => {
+    const read = (sel: string) => {
+      const el = document.querySelector(sel);
+      const style = el ? getComputedStyle(el) : null;
+      return style ? { duration: style.transitionDuration, timing: style.transitionTimingFunction } : null;
+    };
+    return { rail: read(".rail"), panel: read(".side-panel") };
+  });
+  check("the pages panel opens with cavitas's duration and ease", (panelMotion.rail?.duration ?? "").includes("0.2s") && (panelMotion.rail?.timing ?? "").includes("cubic-bezier(0.16, 1, 0.3, 1)"), JSON.stringify(panelMotion.rail));
+  check("the comments panel opens with cavitas's duration and ease", (panelMotion.panel?.duration ?? "").includes("0.2s") && (panelMotion.panel?.timing ?? "").includes("cubic-bezier(0.16, 1, 0.3, 1)"), JSON.stringify(panelMotion.panel));
+
+  // No native grey tooltips anywhere: nothing carries a DOM title attribute.
+  const titled = await page.evaluate(() => document.querySelectorAll("[title]").length);
+  check("no element has a title attribute", titled === 0, `${titled} titled`);
+
+  // Copy page link puts <token>/<page> on the clipboard.
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const mainRow = page.locator(".rail-row-wrap", { hasText: "Main" });
+  await mainRow.hover();
+  await mainRow.getByRole("button", { name: "Copy page link" }).click();
+  const clipped = await page.evaluate(() => navigator.clipboard.readText());
+  check("Copy page link puts <token>/<page> on the clipboard", clipped === `${token}/main`, clipped);
+
+  // The home button goes to the workspace home, and the board is reached again after.
+  await page.getByRole("button", { name: "Back to the workspace home" }).click();
+  await page.locator(".home").waitFor({ timeout: 10_000 });
+  check("the home button goes to the workspace home", new URL(page.url()).pathname === "/", page.url());
+  await page.goto(`${base}/`);
+  await page.locator("[data-card=table] .card-table td").first().waitFor({ timeout: 20_000 });
+
   await page.getByRole("button", { name: "New page" }).click();
   await page.locator(".rail-input").fill("Second");
   await page.keyboard.press("Enter");
@@ -381,6 +413,35 @@ try {
   const linked = spawnSync(TABULA, ["link", "--board", board], { encoding: "utf8", env: { ...process.env, SSH_CONNECTION: "10.0.0.9 5000 127.0.0.2 22" } });
   check("tabula link prints the read-only address on the ssh address", linked.stdout.includes(`http://127.0.0.2:${direct.port}/${secret}/${token}/`), linked.stdout.trim() || linked.stderr.trim());
   await viewer.close();
+
+  // A workspace with two boards: the copied <token>/<page> link navigates across boards.
+  const wsDir = mkdtempSync(join(tmpdir(), "tabula-ws-"));
+  const wsRoot = join(wsDir, "lab");
+  check("tabula init makes a workspace", spawnSync(TABULA, ["init", wsRoot, "--title", "Lab"], { encoding: "utf8" }).status === 0);
+  spawnSync(TABULA, ["new", join(wsRoot, "boards", "alpha"), "--title", "Alpha"], { encoding: "utf8" });
+  spawnSync(TABULA, ["new", join(wsRoot, "boards", "beta"), "--title", "Beta"], { encoding: "utf8" });
+  const served = spawnSync(TABULA, ["serve", wsRoot], { encoding: "utf8" });
+  check("the workspace serves", served.status === 0, served.stderr.trim());
+  const wsPort = (JSON.parse(readFileSync(join(wsRoot, ".tabula", "server.json"), "utf8")) as { port: number }).port;
+  const wsOrigin = `http://127.0.0.1:${wsPort}`;
+  const alphaDir = join(wsRoot, "boards", "alpha");
+  const betaDir = join(wsRoot, "boards", "beta");
+  const tokenAlpha = (JSON.parse(readFileSync(join(alphaDir, "board.json"), "utf8")) as { token: string }).token;
+  const tokenBeta = (JSON.parse(readFileSync(join(betaDir, "board.json"), "utf8")) as { token: string }).token;
+  spawnSync(TABULA, ["page", "add", "one", "--title", "One", "--board", alphaDir], { encoding: "utf8" });
+  spawnSync(TABULA, ["page", "add", "b", "--title", "Beta", "--board", betaDir], { encoding: "utf8" });
+  spawnSync(TABULA, ["button", "add", "go", "--page", "b", "--label", "To alpha", "--link", `${tokenAlpha}/one`, "--board", betaDir], { encoding: "utf8" });
+  const cross = await browser.newPage({ viewport: { width: 1400, height: 800 } });
+  cross.on("pageerror", (error) => errors.push(String(error)));
+  await cross.goto(`${wsOrigin}/${tokenBeta}/`);
+  await cross.locator(".button-face").waitFor({ timeout: 20_000 });
+  await cross.locator(".button-face").click();
+  await cross.waitForURL((url) => url.pathname.includes(`/${tokenAlpha}/`) && url.searchParams.get("page") === "one", { timeout: 10_000 });
+  check("a <token>/<page> link on another board navigates there", true, cross.url());
+  await cross.close();
+  spawnSync(TABULA, ["stop", wsRoot], { encoding: "utf8" });
+  rmSync(wsDir, { recursive: true, force: true });
+
   check("no page errors", errors.length === 0, errors.join(" | "));
 } catch (error) {
   check("the browser run finished", false, (error as Error).message.split("\n")[0]);

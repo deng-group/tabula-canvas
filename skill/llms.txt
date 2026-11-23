@@ -8,6 +8,8 @@
 - Install from a checkout: `cd tabula && bun install && (cd web && bun install && bunx vite build)`; the command is
   `bin/tabula` (bun).
 - Charts are chart cards (the script prints data, the browser draws it), never Python plotting.
+- A cross-board link is `<token>/<page>` or `<token>/<page>/<card>`; a page row's Copy page link and a selected card's
+  Copy link put it on the clipboard, ready to paste into a Markdown link or a `--link` on any board of the workspace.
 
 ## Docs
 
