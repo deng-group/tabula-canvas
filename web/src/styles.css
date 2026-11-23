@@ -376,7 +376,7 @@ ol.references .csl-bib-body, ol.references .csl-entry { display: inline; }
 .button-card { display: flex; }
 .button-face { flex: 1; display: flex; align-items: center; justify-content: center; padding: 0 16px; border-radius: 9999px; background: var(--ink); color: var(--paper); font-weight: 500; cursor: pointer; pointer-events: all; box-shadow: var(--pane-shadow); transition: transform var(--dur-fast) var(--ease); }
 .button-face:hover { transform: translateY(-1px); }
-.section-card { border-radius: 16px; background: rgb(22 22 26 / 0.035); border: 1px dashed var(--line-strong); box-sizing: border-box; }
+.section-card { border-radius: 16px; background: rgb(22 22 26 / 0.035); border: 1px solid var(--line-strong); box-sizing: border-box; }
 .section-title { padding: 10px 14px; font-size: 15px; font-weight: 600; color: var(--ink-muted); letter-spacing: -0.01em; }
 
 /* Search. */
