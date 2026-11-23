@@ -143,17 +143,18 @@ button { font: inherit; color: inherit; }
 .side-panel .panel-head [data-tip]:hover::after { left: auto; right: 0; }
 
 /* The rail, left, after folio's: a pane inset from the window, its toggle fixed in the top-left corner. */
-:root { --rail-w: 232px; --panel-w: 0px; --inset: 12px; }
+:root { --rail-w: 232px; --panel-w: 0px; --inset: 12px; --header-pad: 7px; --corner-btn: 36px; --corner-gap: 5px; --corner-x: calc(var(--inset) + 1px + var(--header-pad)); }
 .rail { top: var(--inset); bottom: var(--inset); left: var(--inset); display: flex; flex-direction: column; overflow: hidden; background: var(--panel-fill); -webkit-backdrop-filter: blur(var(--panel-blur)) saturate(220%); backdrop-filter: blur(var(--panel-blur)) saturate(220%); }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .rail { background: var(--paper); }
 }
-.rail-toggle, .panel-toggle { top: var(--inset); z-index: 401; width: 44px; height: 44px; display: grid; place-items: center; padding: 0; border: 1px solid transparent; border-radius: 9999px; background: transparent; color: var(--ink-muted); cursor: pointer; transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease); }
-.rail-toggle { left: var(--inset); }
+.rail-toggle, .panel-toggle { top: var(--corner-x); z-index: 401; width: var(--corner-btn); height: var(--corner-btn); display: grid; place-items: center; padding: 0; border: 1px solid transparent; border-radius: var(--radius-xl); background: transparent; color: var(--ink-muted); cursor: pointer; transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease); }
+.rail-toggle { left: var(--corner-x); }
 .rail-toggle.shut, .panel-toggle.shut { background: var(--glass-fill); border-color: var(--glass-edge); box-shadow: var(--glass-lift); -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(180%); backdrop-filter: blur(var(--glass-blur)) saturate(180%); }
 .rail-toggle:hover, .panel-toggle:hover { color: var(--ink); background: var(--whisper); }
 .rail-toggle.shut:hover, .panel-toggle.shut:hover { background: var(--raised); }
-.rail-head { display: flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 6px 0 50px; }
+.rail-head { display: flex; align-items: center; gap: var(--corner-gap); min-height: calc(var(--corner-btn) + 2 * var(--header-pad)); padding: var(--header-pad) var(--header-pad) var(--header-pad) calc(var(--header-pad) + var(--corner-btn) + var(--corner-gap)); box-sizing: border-box; }
+.rail-head .icon-button, .panel-head .icon-button { width: var(--corner-btn); height: var(--corner-btn); border-radius: var(--radius-xl); }
 .rail-title { margin: 0; padding: 6px 18px 14px; font-size: 16px; font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; color: var(--ink); overflow-wrap: anywhere; }
 .rail-home { flex: none; }
 .panel-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; letter-spacing: -0.01em; color: var(--ink); }
@@ -201,13 +202,13 @@ button { font: inherit; color: inherit; }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .side-panel { background: var(--paper); }
 }
-.panel-toggle { right: var(--inset); }
-.panel-head { display: flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 48px 0 8px; }
+.panel-toggle { right: var(--corner-x); }
+.panel-head { display: flex; align-items: center; gap: var(--corner-gap); min-height: calc(var(--corner-btn) + 2 * var(--header-pad)); padding: var(--header-pad) calc(var(--header-pad) + var(--corner-btn) + var(--corner-gap)) var(--header-pad) var(--header-pad); box-sizing: border-box; }
 .panel-body { flex: 1; min-height: 0; overflow-y: auto; border-top: 1px solid var(--line-soft); }
 /* The Comments/Board switch: cavitas's Segmented, a whisper track with the chosen pill lifted on raised. It is the
    panel header's leading content; the collapse button stands past it at the trailing edge. */
 .panel-tabs { display: flex; gap: 2px; flex: 1; min-width: 0; padding: 2px; border-radius: 9999px; background: var(--whisper); }
-.panel-tabs .pill { flex: 1; justify-content: center; height: 28px; border-radius: 9999px; color: var(--ink-muted); }
+.panel-tabs .pill { flex: 1; justify-content: center; height: calc(var(--corner-btn) - 4px); border-radius: 9999px; color: var(--ink-muted); }
 .panel-tabs .pill:hover { background: transparent; color: var(--ink); }
 .panel-tabs .pill[aria-selected="true"] { background: var(--raised); color: var(--ink); box-shadow: var(--control-shadow); }
 .panel-tabs .pill[aria-selected="true"]:hover { background: var(--raised); color: var(--ink); }
