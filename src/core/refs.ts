@@ -81,3 +81,19 @@ export function citationsIn(markdown: string): string[] {
   for (const bare of rest.matchAll(BARE_CITATION)) add(bare[1] ? `doi:${bare[1]}` : bare[2] ? `arxiv:${bare[2]}` : bare[3]!);
   return found;
 }
+
+const VALUE_REF = /\{\{\s*([A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)?)\.([A-Za-z0-9_.-]+)\s*\}\}/g;
+
+/** Put the values script cards printed (`"values": {...}`) into a text: `{{card.key}}` names a card of the same page and one of its values, `{{page/card.key}}` a card of another page; a reference that does not resolve is kept as written and listed. */
+export function fillValues(text: string, valuesOf: (card: string) => Record<string, string | number> | undefined): { text: string; missing: string[] } {
+  const missing: string[] = [];
+  const filled = text.replace(VALUE_REF, (whole, card: string, key: string) => {
+    const value = valuesOf(card)?.[key];
+    if (value === undefined) {
+      missing.push(`${card}.${key}`);
+      return whole;
+    }
+    return String(value);
+  });
+  return { text: filled, missing };
+}

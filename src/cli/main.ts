@@ -33,11 +33,14 @@ const HELP = `tabula: a canvas of live cards driven by page variables
   tabula board move --into <project> | --out   move this board into a project or out of every project
   tabula board archive | unarchive             hide the board from the home page, or show it again
   tabula board set --title <title>
+  tabula board set --look paper|cards          paper: no card border, background or title bar, a white page, titles as captions
+  tabula board set --figure-numbers | --no-figure-numbers   captions of figure cards read "Fig. 1. <title>", in page order
   tabula show                                  the board as JSON: pages, variables, cards and their state
 
   tabula page add <id> --title <title>
   tabula page set <id> --title <title>
   tabula page rm <id>                          take the page off the board (its folder goes to .tabula/trash/)
+  tabula page move <id> --before <id> | --last put a page before another one, or last (a plan's page order also sets it)
   tabula var add <name> --number MIN,MAX[,STEP] --value V [--page P] [--x X --y Y --w W --h H | --no-control]
   tabula var add <name> --choice A,B,C --value V [--page P] [...]
                                                a variable and its control (slider or select) as a card on the canvas;
@@ -71,9 +74,13 @@ const HELP = `tabula: a canvas of live cards driven by page variables
 
   tabula apply plan.json [--prune]             make or change pages, variables, stacks, cards and arrows in one call
   tabula outline                               one line per card: id, kind, box, stack, step, link, state
-  tabula check [--json]                        overlaps, cut-off content, broken links, failed cards, missing files and
+  tabula trace [--json]                        each script card's script and inputs with their sha256, and the inputs
+                                               changed since it ran (a script lists its inputs as "inputs": [paths])
+  tabula check [--json]                        overlaps, cut-off content, pages past the screen, broken links, failed or stale cards, missing files and
                                                unresolved citations, each with its fix; exit 1 if any
   tabula shot [--page P] [--card C]            a PNG of the page or one card, as the browser shows it
+  tabula settle [--page P]                     load each page (or one) headless so every card takes the height of its
+                                               content; run it after building a board without a browser open, then check
   tabula stack set <name> <a,b,c> [--gap G] | stack rm <name>   a column of cards, kept in line as they grow
   tabula arrange <a,b,c> [--columns N]         deal cards into N columns, each card into the shortest
   tabula arrow add <from> <to> [--title label] | arrow rm <id>
@@ -142,6 +149,11 @@ const OPTIONS = {
   cite: { type: "string" },
   columns: { type: "string" },
   prune: { type: "boolean" },
+  before: { type: "string" },
+  look: { type: "string" },
+  "figure-numbers": { type: "boolean" },
+  "no-figure-numbers": { type: "boolean" },
+  last: { type: "boolean" },
   format: { type: "string" },
   card: { type: "string" },
   json: { type: "boolean" },
@@ -521,13 +533,25 @@ async function main(argv: string[]): Promise<void> {
       return print(await workspaceCall(root, "POST", `/api/boards/${token}/move`, { project: values.out ? null : values.into }));
     }
     if (sub === "archive" || sub === "unarchive") return print(await workspaceCall(root, "POST", `/api/boards/${token}/${sub}`, {}));
-    if (sub === "set") return print(await workspaceCall(root, "PATCH", `/api/boards/${token}`, { title: need(values.title, "--title", 'tabula board set --title "<title>"') }));
+    if (sub === "set") {
+      const patch: Record<string, unknown> = {};
+      if (values.title) patch.title = values.title;
+      if (values.look) patch.look = values.look;
+      if (values["figure-numbers"]) patch.figureNumbers = true;
+      if (values["no-figure-numbers"]) patch.figureNumbers = false;
+      if (!Object.keys(patch).length) throw new Refused("say what to set", 'tabula board set --title "<title>" | --look paper|cards | --figure-numbers | --no-figure-numbers');
+      return print(await workspaceCall(root, "PATCH", `/api/boards/${token}`, patch));
+    }
   }
   if (verb === "show") return print(await call(board, "GET", "/api/board"));
   if (verb === "watch") return watch(board, !!values.once);
   if (verb === "page") {
     const id = need(rest[0], "the page id", `tabula page ${sub ?? "add"} <id> --title <title>`);
     if (sub === "rm") return print(await call(board, "DELETE", `/api/pages/${id}`));
+    if (sub === "move") {
+      if (!values.before && !values.last) throw new Refused("say where: --before <page> or --last", `tabula page move ${id} --before <page>`);
+      return print(await call(board, "POST", `/api/pages/${id}/move`, { before: values.last ? null : values.before }));
+    }
     const title = need(values.title, "--title", `tabula page ${sub} ${id} --title <title>`);
     if (sub === "add") return print(await call(board, "POST", "/api/pages", { id, title }));
     if (sub === "set") return print(await call(board, "PATCH", `/api/pages/${id}`, { title }));
@@ -633,6 +657,15 @@ async function main(argv: string[]): Promise<void> {
     process.stdout.write(((await call(board, "GET", "/api/outline")) as { outline: string }).outline);
     return;
   }
+  if (verb === "trace") {
+    const cards = (await call(board, "GET", "/api/trace")) as { page: string; card: string; script: string; script_sha256?: string; inputs?: { path: string; sha256: string | null }[]; ran_at?: string; changed: string[] }[];
+    if (values.json) return print(cards);
+    for (const card of cards) {
+      process.stdout.write(`${card.page}/${card.card}  ${card.script}  ${card.script_sha256?.slice(0, 12) ?? "not run"}${card.ran_at ? `  ran ${card.ran_at}` : ""}\n`);
+      for (const input of card.inputs ?? []) process.stdout.write(`    ${input.sha256?.slice(0, 12) ?? "missing"}  ${input.path}${card.changed.includes(input.path) ? "  CHANGED" : ""}\n`);
+    }
+    return;
+  }
   if (verb === "check") {
     const problems = (await call(board, "GET", "/api/check")) as { kind: string; page: string; card: string; message: string; fix: string }[];
     if (values.json) return print(problems);
@@ -641,6 +674,7 @@ async function main(argv: string[]): Promise<void> {
     process.exitCode = problems.length ? 1 : 0;
     return;
   }
+  if (verb === "settle") return print(await call(board, "POST", "/api/settle", values.page ? { page: values.page } : {}));
   if (verb === "shot") {
     const page = await pageOf(board, values);
     return print(await call(board, "POST", "/api/shot", { page, ...(values.card ? { card: values.card } : {}) }));

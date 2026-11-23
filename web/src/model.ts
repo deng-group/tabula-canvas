@@ -17,6 +17,7 @@ export interface CardState {
   base: string | null;
   seconds: number | null;
   run?: number;
+  values?: Record<string, string | number>;
 }
 
 export interface Card {
@@ -63,6 +64,24 @@ export interface Page {
 export interface Board {
   title: string;
   pages: Page[];
+  look?: "cards" | "paper";
+  figureNumbers?: boolean;
+}
+
+const isFigure = (card: Card) => card.text === undefined && card.control === undefined && card.button === undefined && !card.section;
+
+/** The figure number of a card when the board numbers its captions: figure cards in page order, then top to bottom, left to right. */
+export function figureNumber(current: Board | null, page: string, id: string): number | null {
+  if (!current?.figureNumbers) return null;
+  let number = 0;
+  for (const p of current.pages) {
+    const figures = p.cards.filter(isFigure).sort((a, b) => a.y - b.y || a.x - b.x);
+    for (const card of figures) {
+      number += 1;
+      if (p.id === page && card.id === id) return number;
+    }
+  }
+  return null;
 }
 
 export interface CommentMessage {

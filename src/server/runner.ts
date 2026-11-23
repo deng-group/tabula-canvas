@@ -3,7 +3,9 @@
  * object on stdin, `{"variables", "page", "card", "out_dir", "board_dir"}`, writes any file it shows into `out_dir`,
  * and prints its output as the last stdout line: `{"image": "<file>"}`, `{"html": "<file>"}` or
  * `{"table": {"columns", "rows"}}`. A finished output is cached under the hash of the script and the values it was
- * given, so moving a slider back to a value already seen shows the result at once.
+ * given, so moving a slider back to a value already seen shows the result at once. The output may also list
+ * `"inputs": [paths]`, the files the script read; the runner keeps the sha256 of the script and of each input, so a
+ * card can be traced to its bytes and `tabula check` can say when an input changed after the run.
  */
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -25,7 +27,19 @@ export interface CardState {
   seconds: number | null;
   /** Counts the finished runs, so a run that gives the same cache key still reloads the card's frame. */
   run: number;
+  trace?: Trace;
+  /** Numbers and words the script printed as `"values": {...}`, which text cards of the page show as `{{card.key}}`. */
+  values?: Record<string, string | number>;
 }
+
+export interface Trace {
+  script_sha256: string;
+  inputs: { path: string; sha256: string | null }[];
+  ran_at: string;
+}
+
+const sha256 = (bytes: string | Buffer) => createHash("sha256").update(bytes).digest("hex");
+const fileHash = (path: string) => (existsSync(path) ? sha256(readFileSync(path)) : null);
 
 interface Slot {
   state: CardState;
@@ -71,6 +85,14 @@ export class Runner {
     return slot;
   }
 
+  /** The inputs of the card's last run whose bytes differ now (or that are gone). */
+  changedInputs(card: Card): string[] {
+    const trace = this.slots.get(`${card.page}/${card.id}`)?.state.trace;
+    const changed: string[] = [];
+    for (const input of trace?.inputs ?? []) if (fileHash(input.path) !== input.sha256) changed.push(input.path);
+    return changed;
+  }
+
   forget(card: Card): void {
     this.slots.delete(`${card.page}/${card.id}`);
   }
@@ -83,7 +105,7 @@ export class Runner {
     slot.state.key = key;
     const cached = force ? null : this.cached(key);
     if (cached) {
-      slot.state = { ...slot.state, output: cached, outputKey: key, error: null, running: slot.state.running };
+      slot.state = { ...slot.state, output: cached.output, trace: cached.trace, values: cached.values, outputKey: key, error: null, running: slot.state.running };
       slot.wanted = null;
       this.changed(card.page, card.id, slot.state);
       return;
@@ -95,11 +117,12 @@ export class Runner {
     this.pump();
   }
 
-  private cached(key: string): CardOutput | null {
+  private cached(key: string): { output: CardOutput; trace?: Trace; values?: Record<string, string | number> } | null {
     const path = join(this.cacheDir(key), "result.json");
     if (!existsSync(path)) return null;
     try {
-      return cardOutput.parse(JSON.parse(readFileSync(path, "utf8")).output);
+      const stored = JSON.parse(readFileSync(path, "utf8"));
+      return { output: cardOutput.parse(stored.output), trace: stored.trace, values: stored.values };
     } catch {
       return null;
     }
@@ -139,20 +162,36 @@ export class Runner {
       board_dir: this.store.root,
     };
     const started = Date.now();
-    const result = await runScript(this.python, join(this.store.cardDir(card.page, card.id), card.script), request, card.timeout * 1000);
+    const script = join(this.store.cardDir(card.page, card.id), card.script);
+    const scriptHash = sha256(readFileSync(script));
+    const result = await runScript(this.python, script, request, card.timeout * 1000);
     const seconds = (Date.now() - started) / 1000;
     let output: CardOutput | null = null;
+    let trace: Trace | undefined;
+    let values: Record<string, string | number> | undefined;
     let error = result.error;
     if (!error) {
       try {
-        output = checkOutput(JSON.parse(result.lastLine), outDir, Object.keys(this.store.page(card.page).variables));
+        const { inputs, values: printed, ...raw } = JSON.parse(result.lastLine);
+        if (printed !== undefined && (typeof printed !== "object" || printed === null || Array.isArray(printed) || Object.values(printed).some((v) => typeof v !== "string" && typeof v !== "number")))
+          throw new Error('"values" is an object of numbers and words, {"name": value}');
+        values = printed;
+        if (inputs !== undefined && (!Array.isArray(inputs) || inputs.some((input) => typeof input !== "string")))
+          throw new Error('"inputs" is a list of the paths of the files the script read');
+        output = checkOutput(raw, outDir, Object.keys(this.store.page(card.page).variables));
+        const read: Trace["inputs"] = [];
+        for (const input of (inputs ?? []) as string[]) {
+          const path = resolve(script, "..", input);
+          read.push({ path, sha256: fileHash(path) });
+        }
+        trace = { script_sha256: scriptHash, inputs: read, ran_at: new Date().toISOString() };
       } catch (problem) {
-        error = `the last stdout line must be {"image": file}, {"html": file}, {"table": {...}} or {"chart": {...}}: ${(problem as Error).message}`;
+        error = `the last stdout line must be {"image": file}, {"html": file}, {"table": {...}} or {"chart": {...}}, optionally with "inputs": [paths] and "values": {...}: ${(problem as Error).message}`;
       }
     }
     if (output) {
-      writeAtomic(join(outDir, "result.json"), `${JSON.stringify({ output, seconds, stderr: result.stderr })}\n`);
-      slot.state = { key, running: false, output, outputKey: key, error: null, seconds, run: slot.state.run + 1 };
+      writeAtomic(join(outDir, "result.json"), `${JSON.stringify({ output, trace, values, seconds, stderr: result.stderr })}\n`);
+      slot.state = { key, running: false, output, outputKey: key, error: null, seconds, run: slot.state.run + 1, trace, values };
     } else {
       slot.state = { ...slot.state, key, running: false, error: `${error}\n${result.stderr}`.trim(), seconds };
     }

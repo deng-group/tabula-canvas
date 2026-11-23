@@ -161,6 +161,35 @@ export class CommentStore {
     }
   }
 
+  /** Load a page headless with measuring on, so every card takes the height of its content, and wait until no height changes; false when no browser started. */
+  async settle(pageId: string): Promise<boolean> {
+    this.browser ??= this.launch();
+    const browser = await this.browser;
+    if (!browser) return false;
+    const box = this.pageBounds(pageId);
+    if (!box) return true;
+    const [x, y, w, h] = box;
+    const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
+    const heights = () => this.store.cardsOf(pageId).map((card) => `${card.id}:${card.y}:${card.h}`).join(",");
+    try {
+      await page.goto(`${this.base()}/?shot=${encodeURIComponent(pageId)}&region=${x},${y},${w},${h}&settle=1`, { waitUntil: "load" });
+      await page.waitForFunction(() => (window as unknown as { __TABULA_READY__?: boolean }).__TABULA_READY__ === true, null, { timeout: 30_000 });
+      let last = heights();
+      for (let quiet = 0, i = 0; quiet < 3 && i < 40; i++) {
+        await page.waitForTimeout(500);
+        const now = heights();
+        quiet = now === last ? quiet + 1 : 0;
+        last = now;
+      }
+      return true;
+    } catch (error) {
+      process.stderr.write(`could not settle ${pageId}: ${(error as Error).message.split("\n")[0]}\n`);
+      return false;
+    } finally {
+      await page.close();
+    }
+  }
+
   /** Every card of a page with a margin around them: what a comment on the whole page shows. */
   private pageBounds(page: string): Region | null {
     const cards = this.store.cardsOf(page);

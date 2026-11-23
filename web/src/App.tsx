@@ -400,6 +400,10 @@ function reportLoad(): void {
 export function App() {
   const [editor, setEditor] = useState<Editor | null>(null);
   const message = useValue(problem);
+  const look = useValue("look", () => board.get()?.look ?? "cards", []);
+  useEffect(() => {
+    document.documentElement.dataset.look = look;
+  }, [look]);
   useEffect(() => {
     if (!editor) return;
     (window as unknown as { __TABULA_EDITOR__: Editor }).__TABULA_EDITOR__ = editor;

@@ -281,7 +281,9 @@ export class WorkspaceServer {
     });
     this.routes.on("PATCH", "/api/boards/([0-9a-f]{8})", ([token], body) => {
       const { app } = this.board(token!);
-      app.store.setTitle(text(body.title, "title", 'tabula board set --title "<title>"'));
+      if (body.title !== undefined) app.store.setTitle(text(body.title, "title", 'tabula board set --title "<title>"'));
+      if (body.look !== undefined && body.look !== "cards" && body.look !== "paper") throw new Refused(`look ${JSON.stringify(body.look)} is neither cards nor paper`, "tabula board set --look paper");
+      app.store.setLook(body.look as "cards" | "paper" | undefined, typeof body.figureNumbers === "boolean" ? body.figureNumbers : undefined);
       app.emit({ type: "board" });
       this.events.emit({ type: "workspace" });
       return this.row(token!);

@@ -11,7 +11,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { basename, dirname, extname, isAbsolute, join } from "node:path";
 import MiniSearch from "minisearch";
 import ogs from "open-graph-scraper";
-import { citationsIn, footprint, LINK_TARGETS, parseLink, Refused, runs, type Card, type Page, type Region } from "../core/board.js";
+import { citationsIn, fillValues, footprint, LINK_TARGETS, parseLink, Refused, runs, SCREEN, type Card, type Page, type Region } from "../core/board.js";
 import { queueOrder, USER } from "../core/comments.js";
 import type { Citations } from "./citations.js";
 import { CommentStore } from "./comments.js";
@@ -30,7 +30,7 @@ export interface BoardAppOptions {
 }
 
 export interface Problem {
-  kind: "overlap" | "cut-off" | "broken-link" | "failed" | "missing-file" | "citation";
+  kind: "overlap" | "cut-off" | "off-screen" | "broken-link" | "failed" | "stale" | "unresolved" | "missing-file" | "citation";
   page: string;
   card: string;
   message: string;
@@ -125,7 +125,7 @@ export class BoardApp {
       for (const card of this.store.cardsOf(id)) cards.push(this.cardView(card));
       pages.push({ ...page, cards });
     }
-    return { title: this.store.board.title, token: this.token, root: this.store.root, pages };
+    return { title: this.store.board.title, token: this.token, root: this.store.root, look: this.store.board.look ?? "cards", figureNumbers: this.store.board.figureNumbers ?? false, pages };
   }
 
   emit(event: Record<string, unknown>): void {
@@ -356,10 +356,16 @@ export class BoardApp {
     const made: string[] = [];
     const changed: string[] = [];
     const removed: string[] = [];
+    const planned: string[] = [];
     for (const page of pages) {
       const pageId = text(page.id, "page id", "every page in a plan has an id");
+      planned.push(pageId);
       if (!this.store.pages.has(pageId)) this.store.addPage(pageId, text(page.title ?? pageId, "page title", "a page title"));
-      else if (typeof page.title === "string" && page.title !== this.store.page(pageId).title) this.store.setPageTitle(pageId, page.title);
+    }
+    this.store.orderPages(planned);
+    for (const page of pages) {
+      const pageId = page.id as string;
+      if (typeof page.title === "string" && page.title !== this.store.page(pageId).title) this.store.setPageTitle(pageId, page.title);
       for (const [name, variable] of Object.entries((page.variables ?? {}) as Record<string, unknown>)) {
         if (!(name in this.store.page(pageId).variables)) this.store.addVariable(pageId, name, variable);
       }
@@ -414,16 +420,26 @@ export class BoardApp {
           if (a.section || b.section || !overlaps(a, b)) continue;
           problems.push({ kind: "overlap", page: pageId, card: a.id, message: `${a.id} and ${b.id} overlap`, fix: `tabula card set ${b.id} --below ${a.id} --page ${pageId}, or put both in a stack: tabula stack set <name> ${a.id},${b.id} --page ${pageId}` });
         }
+      const screen = this.store.board.screen ?? SCREEN;
+      for (const card of cards)
+        if (card.x + card.w > screen.w || card.y + footprint(card) > screen.h)
+          problems.push({ kind: "off-screen", page: pageId, card: card.id, message: `${card.id} reaches ${card.x + card.w} x ${card.y + footprint(card)}, past the ${screen.w} x ${screen.h} screen a page must fit`, fix: `move or shrink it (tabula card set ${card.id} --x --y --w --h --page ${pageId}), or put it on another page; the screen is "screen": {"w", "h"} in board.json` });
       for (const card of cards) {
         const content = this.overflow.get(`${pageId}/${card.id}`);
         if (content !== undefined && content > card.h + 2)
-          problems.push({ kind: "cut-off", page: pageId, card: card.id, message: `${card.id} shows ${card.h} px of ${content} px of content`, fix: `tabula card set ${card.id} --no-fixed --page ${pageId}` });
+          problems.push({ kind: "cut-off", page: pageId, card: card.id, message: `${card.id} shows ${card.h} px of ${content} px of content`, fix: card.fixed ? `tabula card set ${card.id} --no-fixed --page ${pageId}, or --h ${Math.ceil(content)}` : `tabula card set ${card.id} --h ${Math.ceil(content)} --page ${pageId}` });
         if (card.link !== undefined) {
           const broken = this.linkProblem(card);
           if (broken) problems.push({ kind: "broken-link", page: pageId, card: card.id, message: broken, fix: `tabula card set ${card.id} --link <${LINK_TARGETS}> --page ${pageId}` });
         }
         const state = runs(card) ? this.runner.state(card) : null;
         if (state?.error) problems.push({ kind: "failed", page: pageId, card: card.id, message: state.error.split("\n")[0]!, fix: `fix ${join(this.store.cardDir(pageId, card.id), card.script)}, then tabula card run ${card.id} --page ${pageId}` });
+        const texts = [card.text, card.title].filter((t): t is string => !!t);
+        for (const words of texts)
+          for (const name of fillValues(words, (ref) => { const [where, id] = ref.includes("/") ? ref.split("/") : [pageId, ref]; const other = this.store.cards.get(where!)?.get(id!); return other && runs(other) ? this.runner.state(other).values : undefined; }).missing)
+            problems.push({ kind: "unresolved", page: pageId, card: card.id, message: `{{${name}}} names no value: card ${name.split(".")[0]} has not printed it`, fix: `print it from that card's script ("values": {"${name.split(".").slice(1).join(".")}": ...}), or fix the reference` });
+        for (const input of state ? this.runner.changedInputs(card) : [])
+          problems.push({ kind: "stale", page: pageId, card: card.id, message: `${input} changed since the card ran`, fix: `tabula card run ${card.id} --page ${pageId}` });
         const file = this.fileOf(card);
         if (file && !existsSync(file)) problems.push({ kind: "missing-file", page: pageId, card: card.id, message: `${file} is missing`, fix: `restore the file, or tabula card rm ${card.id} --page ${pageId}` });
         const keys = this.citationKeys(card);
@@ -503,6 +519,22 @@ export class BoardApp {
       const updated = this.store.setPageTitle(page!, text(body.title, "title", `tabula page set ${page} --title <title>`));
       this.emit({ type: "board" });
       return updated;
+    });
+    this.routes.on("POST", "/api/pages/([^/]+)/move", ([page], body) => {
+      this.store.movePage(page!, typeof body.before === "string" ? body.before : null);
+      this.emit({ type: "board" });
+      return { pages: this.store.board.pages };
+    });
+    this.routes.on("GET", "/api/trace", () => {
+      const cards: Record<string, unknown>[] = [];
+      for (const pageId of this.store.board.pages)
+        for (const card of this.store.cardsOf(pageId)) {
+          if (!runs(card)) continue;
+          const trace = this.runner.state(card).trace;
+          const changed = this.runner.changedInputs(card);
+          cards.push({ page: pageId, card: card.id, script: join(this.store.cardDir(pageId, card.id), card.script), ...(trace ?? { traced: false }), changed });
+        }
+      return cards;
     });
     this.routes.on("DELETE", "/api/pages/([^/]+)", ([page]) => {
       for (const card of this.store.cardsOf(page!)) this.runner.forget(card);
@@ -674,6 +706,14 @@ export class BoardApp {
             .catch(() => ({ title: null, description: null, image: null, site: new URL(url).hostname })),
         );
       return this.previews.get(url)!;
+    });
+    this.routes.on("POST", "/api/settle", async (_p, body) => {
+      const pages = typeof body.page === "string" ? [body.page] : [...this.store.board.pages];
+      for (const pageId of pages) {
+        this.store.page(pageId);
+        if (!(await this.comments.settle(pageId))) throw new Refused("could not settle: Playwright's Chromium did not start", "bunx playwright install chromium");
+      }
+      return { settled: pages };
     });
     this.routes.on("POST", "/api/shot", async (_p, body) => {
       const page = text(body.page, "page", "--page <page>");

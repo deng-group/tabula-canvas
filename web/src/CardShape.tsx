@@ -15,11 +15,11 @@
 import { ChevronDown, Link2 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BaseBoxShapeUtil, HTMLContainer, T, useEditor, useValue, type Editor, type RecordProps, type TLShape } from "tldraw";
-import { embedSource } from "../../src/core/refs";
+import { embedSource, fillValues } from "../../src/core/refs";
 import { ChartView } from "./Chart";
 import { Control } from "./Controls";
 import { MarkdownView, MathText } from "./Markdown";
-import { activeCard, addCard, searching, BASE, board, cardKey, cardStates, citations, fitCard, openPopouts, PREFIX, preview, READ_ONLY, reportOverflow, saveCard, values, type Card, type CardOutput, type Citation, type Preview } from "./model";
+import { activeCard, addCard, searching, BASE, board, cardKey, figureNumber, cardStates, citations, fitCard, openPopouts, PREFIX, preview, READ_ONLY, reportOverflow, saveCard, values, type Card, type CardOutput, type Citation, type Preview } from "./model";
 import { followLink } from "./navigate";
 import { pushUndo } from "./undo";
 
@@ -37,7 +37,8 @@ export const TITLE_BAR = 26;
 export const COLLAPSED_H = 28;
 
 const SHOT = new URLSearchParams(location.search).has("shot");
-const measuring = !READ_ONLY && !SHOT;
+const SETTLE = new URLSearchParams(location.search).has("settle");
+const measuring = !READ_ONLY && (!SHOT || SETTLE);
 
 const findCard = (page: string, id: string): Card | undefined => board.get()?.pages.find((p) => p.id === page)?.cards.find((c) => c.id === id);
 
@@ -50,7 +51,7 @@ function useFit(card: Card | undefined, measure: () => number | null, chrome: nu
       const content = measure();
       if (content === null || content <= 0) return;
       const wanted = Math.ceil(content + chrome);
-      if (card.fixed || SHOT) {
+      if (card.fixed || (SHOT && !SETTLE)) {
         void reportOverflow(card.page, card.id, wanted > card.h + 2 ? Math.ceil(content + chrome) : null).catch(() => undefined);
         return;
       }
@@ -362,6 +363,7 @@ function placePaper(card: Card, key: string): void {
 function TextView({ shape, card }: { shape: CardShape; card: Card }) {
   const editor = useEditor();
   const editing = useValue("editing", () => editor.getEditingShapeId() === shape.id, [editor, shape.id]);
+  const filled = useValue("filled", () => (card?.text ? fillValues(card.text, (ref) => cardStates.get()[ref.includes("/") ? ref : cardKey(card.page, ref)]?.values).text : ""), [card?.text, card?.page]);
   const box = useRef<HTMLTextAreaElement>(null);
   const words = useRef<HTMLDivElement>(null);
   const draft = useRef(card.text ?? "");
@@ -412,7 +414,7 @@ function TextView({ shape, card }: { shape: CardShape; card: Card }) {
         />
       ) : (
         <div ref={words} className="text-words">
-          {card.text ? <MarkdownView text={card.text} onFollow={(target) => followLink(editor, target)} onPlace={READ_ONLY ? null : (key) => placePaper(card, key)} onRendered={measure} /> : <span className="card-empty">Double-click to write</span>}
+          {card.text ? <MarkdownView text={filled} onFollow={(target) => followLink(editor, target)} onPlace={READ_ONLY ? null : (key) => placePaper(card, key)} onRendered={measure} /> : <span className="card-empty">Double-click to write</span>}
           {card.link ? <LinkButton editor={editor} link={card.link} floating /> : null}
         </div>
       )}
@@ -507,11 +509,13 @@ function FramedView({ shape, card }: { shape: CardShape; card: Card }) {
   const state = useValue("card state", () => cardStates.get()[key], [key]);
   const active = useValue("active", () => activeCard.get() === key, [key]);
   const open = useValue("open", () => openPopouts.get().includes(key), [key]);
+  const figure = useValue("figure", () => figureNumber(board.get(), card.page, card.id), [card.page, card.id]);
   const [content, setContent] = useState<number | null>(null);
   const container = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const collapsed = !!card.collapsed;
-  const chrome = collapsed ? 0 : TITLE_BAR + 3;
+  const paper = useValue("paper", () => board.get()?.look === "paper", []);
+  const chrome = collapsed ? 0 : TITLE_BAR + (paper ? 0 : 3);
   useFit(card, () => content, chrome, [content]);
   useLifted(container.current, open);
   const [citeTitle, setCiteTitle] = useState<string | null>(null);
@@ -545,7 +549,7 @@ function FramedView({ shape, card }: { shape: CardShape; card: Card }) {
   }, [open]);
   const bodyBox = (
     <div ref={body} className={collapsed ? "card-body popout pane" : "card-body"} style={collapsed ? { height: card.h } : undefined} onPointerDown={(e) => (e.stopPropagation(), activeCard.set(key))}>
-      <Body card={card} width={shape.props.w - 2} onHeight={setContent} />
+      <Body card={card} width={shape.props.w - (paper ? 0 : 2)} onHeight={setContent} />
     </div>
   );
   return (
@@ -553,6 +557,7 @@ function FramedView({ shape, card }: { shape: CardShape; card: Card }) {
       <div ref={container} className="card-inner">
         <div className="card-title" style={{ height: TITLE_BAR }} {...click}>
           {card.step ? <span className="card-step">{card.step}</span> : null}
+          {figure !== null ? <span className="card-figure">Fig. {figure}.</span> : null}
           <MathText className="card-title-text" text={card.title || citeTitle || card.id} />
           {state?.running ? <span className="card-running">running</span> : null}
           {state?.error ? <span className="card-failed">failed</span> : null}

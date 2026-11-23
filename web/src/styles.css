@@ -397,3 +397,13 @@ ol.references .csl-bib-body, ol.references .csl-entry { display: inline; }
 .selection-bar { position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); display: flex; gap: 2px; padding: 4px; white-space: nowrap; }
 .text-button { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: var(--ink); cursor: pointer; }
 .text-button:hover { background: var(--whisper); }
+
+/* The paper look: a card is its content on a white page, its title a caption above it, as in a printed figure. */
+:root[data-look="paper"] { --canvas: #ffffff; }
+[data-look="paper"] .card { background: transparent; border: 0; border-radius: 0; }
+[data-look="paper"] .card.active { box-shadow: 0 0 0 1px var(--line-strong); }
+[data-look="paper"] .card-title { padding: 0 2px; font-weight: 400; font-size: 13px; color: var(--ink); }
+[data-look="paper"] .card-figure { font-weight: 600; flex: none; }
+[data-look="paper"] .card-body { border-top: 0; }
+[data-look="paper"] .card.collapsed .card-title { border-radius: 0; }
+.card-figure { flex: none; font-weight: 600; }

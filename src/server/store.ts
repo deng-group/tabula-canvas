@@ -83,6 +83,13 @@ export class BoardStore {
     this.writeBoard();
   }
 
+  /** The board's look and whether its figure captions are numbered; an absent field is left as it is. */
+  setLook(look: "cards" | "paper" | undefined, figureNumbers: boolean | undefined): void {
+    if (look !== undefined) this.board.look = look;
+    if (figureNumbers !== undefined) this.board.figureNumbers = figureNumbers;
+    this.writeBoard();
+  }
+
   /** Take a page off the board. Its folder moves to `.tabula/trash/`, so nothing is lost; the path is returned. */
   removePage(pageId: string): string {
     this.page(pageId);
@@ -95,6 +102,31 @@ export class BoardStore {
     this.board.pages = this.board.pages.filter((p) => p !== pageId);
     this.writeBoard();
     return kept;
+  }
+
+  /** Put a page before another one, or last when `before` is null. */
+  movePage(pageId: string, before: string | null): void {
+    this.page(pageId);
+    if (before !== null) this.page(before);
+    if (before === pageId) return;
+    const order = this.board.pages.filter((p) => p !== pageId);
+    order.splice(before === null ? order.length : order.indexOf(before), 0, pageId);
+    this.board.pages = order;
+    this.writeBoard();
+  }
+
+  /** Give the listed pages the order they are listed in, in the places they already hold among the board's pages. */
+  orderPages(listed: string[]): void {
+    const wanted = listed.filter((p, i) => this.pages.has(p) && listed.indexOf(p) === i);
+    const places: number[] = [];
+    this.board.pages.forEach((p, i) => {
+      if (wanted.includes(p)) places.push(i);
+    });
+    const order = [...this.board.pages];
+    places.forEach((place, i) => (order[place] = wanted[i]!));
+    if (order.join("\0") === this.board.pages.join("\0")) return;
+    this.board.pages = order;
+    this.writeBoard();
   }
 
   pageDir(page: string): string {

@@ -3,7 +3,7 @@
  * `page.json`, and one folder per card holding `card.json` and the card's script (README, "The board on disk").
  */
 import { z } from "zod";
-export { BARE_CITATION, canonicalKey, CITATION_GROUP, citationsIn, embedSource, groupKeys, LINK_TARGETS, parseLink, type LinkTarget } from "./refs.js";
+export { BARE_CITATION, canonicalKey, CITATION_GROUP, citationsIn, embedSource, fillValues, groupKeys, LINK_TARGETS, parseLink, type LinkTarget } from "./refs.js";
 
 export const ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const id = z.string().regex(ID, "an id is lowercase letters, digits, _ or -, starting with a letter or digit");
@@ -32,8 +32,16 @@ export const boardFile = z
     /** The board's address, `/<token>/`: 8 hex digits made once, kept when the board moves between projects. */
     token: z.string().regex(TOKEN).optional(),
     archived: z.boolean().optional(),
+    /** The screen a page must fit, in page units; `tabula check` reports a page whose cards reach past it. */
+    screen: z.object({ w: z.number().positive(), h: z.number().positive() }).strict().optional(),
+    /** "paper": cards have no border, background or title bar, the page is white and a card's title is its caption, as in a printed figure. */
+    look: z.enum(["cards", "paper"]).optional(),
+    /** Number the captions of figure cards (charts, images, viewers, tables, embeds) "Fig. 1.", "Fig. 2." across the board, in page order and by position. */
+    figureNumbers: z.boolean().optional(),
   })
   .strict();
+export const SCREEN = { w: 1440, h: 810 };
+
 export type BoardFile = z.infer<typeof boardFile>;
 
 /** An arrow from one card to another on the same page, drawn by tldraw and bound to both cards. */

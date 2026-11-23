@@ -34,6 +34,26 @@ A scatter series is `{"label", "points": [{"x", "y"}, ...]}`. An axis takes `lab
 reference line is `{"x": number | {"$var": name}}` or `{"y": ...}`, with an optional `label`. A `$var` must be a variable
 of the card's page; the server refuses the output otherwise, naming it.
 
+## Structures: one cavitas panel per card, never a Split
+
+**Show each structure as its own card: a script card that exports one `cavitas.View(...)` and prints `{"html": "view.html"}`. Never put a `cavitas.Split(...)` on a board** (user, 2026-11-23). A Split locks its panes inside one card, so they cannot be moved, resized, commented on or set beside their own chart, and a page cannot spread a large set of structures out as a mood board does.
+
+Panels that are compared still move together, as a Split's panes do: rotation, pan, zoom and play are bonded across the cards, and one control card on the page drives them. cavitas does not link separate cards yet (the link and the control card are wanted cavitas features). Until it does, give compared panels the same `camera_view` and `camera_projection` so they start from the same view.
+
+```python
+view = cavitas.View(atoms, title="Zr centred, current", camera_view="x", camera_projection="orthographic", height=520)
+view.export(Path(request["out_dir"]) / "view.html")
+print(json.dumps({"html": "view.html"}))
+```
+
+## The paper look
+
+`tabula board set --look paper` draws cards as figures in a paper: no border, background or title bar, a white page,
+the title as a caption above the content. `tabula board set --figure-numbers` captions every figure card (charts,
+images, viewers, tables, embeds) "Fig. 1.", "Fig. 2." across the board, in page order and top to bottom; text cards,
+buttons and controls are not numbered. Science boards use both. Make an HTML card's own background transparent or
+white so it merges with the page.
+
 ## Workspaces and projects
 
 Boards usually live in a workspace (a folder with `tabula.json`; boards under `boards/`, grouped into project folders).
@@ -66,14 +86,19 @@ plan (`script`, `html`, `file`, `source`) are relative to the plan file.
 ```
 
 ```bash
-tabula apply plan.json             # prints what was made, changed, removed
+tabula apply plan.json             # prints what was made, changed, removed; pages are made first and take the plan's order
+tabula settle                      # load every page headless so each card takes the height of its content
 tabula outline                     # one line per card: id, kind, box, stack, step, link, state
-tabula check                       # overlaps, cut-off content, broken links, failed cards, missing files, unresolved citations; each with its fix; exit 1 if any
+tabula check                       # overlaps, cut-off content, pages past the screen, broken links, failed or stale cards, unresolved values, missing files, citations; each with its fix; exit 1 if any
+tabula trace                       # each script card's script and inputs with their sha256, and the inputs changed since it ran
 tabula shot --page bands [--card energy]   # a PNG of the page or one card, as the user sees it
 ```
 
-Read `outline` and `check`, not `show`, unless you need the full JSON. Look at a `shot` before telling the user a board
-is done.
+The plan is the board's single source: change the plan and re-apply it, so a re-apply never brings back what was
+removed by hand. After an apply with no browser open, run `tabula settle` before `tabula check`: text heights are only
+measured when a browser loads a page. Read `outline` and `check`, not `show`, unless you need the full JSON. Look at a
+`shot` of every page before telling the user a board is done. `tabula page move <id> --before <id> | --last` reorders
+pages. A page must fit one screen: `"screen": {"w": 1440, "h": 810}` in `board.json` is the default `check` uses.
 
 ## Placing cards
 
@@ -146,6 +171,15 @@ in the card's `--depends`. Write any file you show into `out_dir`; the last stdo
 | image | `{"image": "file.png"}` | pictures that are not charts |
 | HTML | `{"html": "index.html"}` | a viewer or page of your own |
 
+Two optional keys go beside the output on the same line:
+
+- `"inputs": ["/abs/path/data.csv", ...]`: the files the script read. The runner keeps the sha256 of the script and of
+  each input, `tabula trace` lists them, and `tabula check` names a card whose input changed after it ran (`stale`).
+  List every file a number on the card comes from: a board must be traceable to stored scripts and hashed inputs.
+- `"values": {"zr_gain": 217, "unit": "meV/fu"}`: numbers and words that text cards and titles of the same page show
+  as `{{card.zr_gain}}` (`{{page/card.zr_gain}}` for a card of another page). Never type a computed number into a text card; print it as a value and reference it, so the
+  text follows the data. `tabula check` names a reference that does not resolve (`unresolved`).
+
 - `--depends a,b` reruns the script when a or b changes; keep such scripts fast (no plotting, read files once into a
   cache under `board_dir` if they are large). Outputs are cached by script and values, so a value seen before shows at
   once.
@@ -203,3 +237,32 @@ zoom (no text, comments, delete, page edits; controls show their values and do n
 also served on the address the ssh came in on, so it can be clicked as it stands; the address is the secret. The
 `ssh -L` line it prints is the fallback. `tabula open --read-only` opens it on the user's device through VS Code. It
 stops working when the server restarts; run `tabula link` again for the new one.
+
+## Building a science board with the user
+
+A science board discusses one question the way a mood board does: pictures and charts first, each with a short claim,
+spread over one-screen pages the user walks with the buttons. These rules come from the user's own boards:
+
+- Every page opens with a claim headline (what the page shows, stated as a fact), at 0,0, 920 wide, and a black
+  `Next: ...` button card at 960,0, 440 wide, linking to the next page. The user prefers the button to a text link.
+- One grid on every page: three columns of 440 with 40 between (x 0, 480, 960); content starts at y 64. Text cards are
+  at most 560 wide (65-75 characters a line). A page stays inside 1440 x 810; more content is another page.
+- Cards that sit side by side and belong together (two structures, two charts) are 8 apart, not 40.
+- The first page holds the question (one sentence, one unknown), the structures it is about, the premise and the answer
+  found, and a term card for each key term (what it means in plain words, its numbers).
+- Published measurements, published calculations, our results and our estimates are separate blocks; an estimate never
+  sits under a heading of known facts.
+- A method page shows the steps as text cards in columns, numbered 1, 2, 3 in the text, grouped under what each group
+  does. A flowchart (Mermaid in an HTML card, `flowchart TD`, transparent background) earns its place only when it shows
+  what the cards cannot, such as a branch. Mermaid 11 reads a label starting "1. " as a Markdown list ("Unsupported
+  markdown: list"): write "1 · ...".
+- No big tables: a table that repeats a chart's numbers is removed. One chart per comparison, on a common zero.
+- Structures are cavitas viewers, one per card, never a Split (see above), looking along the axis that shows the change.
+- The last page lists what is still open, and a sources page lists every card's script and inputs with their hashes.
+- Every number in a text card comes from a card's `"values"`; every script lists its `"inputs"`.
+- Keep the plan file and the card scripts in the experiment folder (`experiments/NN_topic/board-src/`), not in the board
+  folder, so they sit beside the data they read.
+- One writer per board: before changing a board another session is working on, agree who writes, and say when you are
+  done.
+- When the user comments, work the Queue top first, change the plan, re-apply, settle, check and look at the shot, then
+  reply in the thread with what changed.
