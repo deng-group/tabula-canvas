@@ -239,17 +239,19 @@ try {
   await page.getByRole("button", { name: "Show pages" }).click();
   await page.waitForTimeout(400);
 
-  // The panels slide with cavitas's duration and easing (read from the stylesheet, not guessed).
+  // Cavitas's pane opens in one frame — its own filmstrip (cavitas-open-2..4.png) shows frames 2–4 identical, and
+  // Panel.tsx says "nothing here is transitioned". The pane floats over the full-bleed canvas, so an instant flip
+  // cannot move the camera; the transition-duration is read off the stylesheet, not guessed.
   const panelMotion = await page.evaluate(() => {
     const read = (sel: string) => {
       const el = document.querySelector(sel);
       const style = el ? getComputedStyle(el) : null;
-      return style ? { duration: style.transitionDuration, timing: style.transitionTimingFunction } : null;
+      return style ? { duration: style.transitionDuration } : null;
     };
     return { rail: read(".rail"), panel: read(".side-panel") };
   });
-  check("the pages panel opens with cavitas's duration and ease", (panelMotion.rail?.duration ?? "").includes("0.2s") && (panelMotion.rail?.timing ?? "").includes("cubic-bezier(0.16, 1, 0.3, 1)"), JSON.stringify(panelMotion.rail));
-  check("the comments panel opens with cavitas's duration and ease", (panelMotion.panel?.duration ?? "").includes("0.2s") && (panelMotion.panel?.timing ?? "").includes("cubic-bezier(0.16, 1, 0.3, 1)"), JSON.stringify(panelMotion.panel));
+  check("the pages panel opens instantly, as cavitas's does", (panelMotion.rail?.duration ?? "").trim() === "0s", JSON.stringify(panelMotion.rail));
+  check("the comments panel opens instantly, as cavitas's does", (panelMotion.panel?.duration ?? "").trim() === "0s", JSON.stringify(panelMotion.panel));
 
   // No native grey tooltips anywhere: nothing carries a DOM title attribute.
   const titled = await page.evaluate(() => [...document.querySelectorAll("[title]")].map((el) => el.outerHTML.slice(0, 160)));
@@ -302,6 +304,14 @@ try {
 
   await page.getByRole("tab", { name: "Board" }).click();
   await page.waitForTimeout(400);
+  // No subtitles and no count indicators in the panels: no count badge on a tab or queue, no "N replies", and no
+  // section header or tab whose text carries a number.
+  const counts = await page.evaluate(() => {
+    const badges = document.querySelectorAll(".count, .column-count, .thread-more").length;
+    const heads = [...document.querySelectorAll(".column-head, .panel-tabs .pill, .rail-label")].map((el) => el.textContent ?? "").filter((t) => /\d/.test(t));
+    return { badges, heads };
+  });
+  check("no section header or tab carries a count", counts.badges === 0 && counts.heads.length === 0, JSON.stringify(counts));
   const task = (await page.locator(".task").first().boundingBox())!;
   const held = (await page.locator("section.column[aria-label='Held']").boundingBox())!;
   await page.mouse.move(task.x + 30, task.y + 15);

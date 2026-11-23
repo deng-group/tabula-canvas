@@ -87,7 +87,7 @@ function Thread({ editor, comment }: { editor: Editor; comment: BoardComment }) 
                 <div>{message.text}</div>
               </div>
             ))
-          : rest.length ? <div className="thread-more">{rest.length === 1 ? "1 reply" : `${rest.length} replies`}</div> : null}
+          : null}
       </div>
       {comment.status !== "resolved" && !READ_ONLY ? (
         <button className="icon-button small thread-resolve" aria-label="Resolve" data-tip="Resolve" onClick={() => void resolveComment(comment.id)}>
@@ -110,7 +110,18 @@ function CommentsTab({ editor }: { editor: Editor }) {
   return (
     <div className="thread-list">
       {READ_ONLY ? null : <CommentInput placeholder="Comment on this page" label="Comment on this page" onSend={(text) => addComment(page, null, text, `${Date.now()}-${Math.random().toString(36).slice(2)}`)} />}
-      {here.length ? null : READ_ONLY ? <div className="empty-note">No open comments on this page.</div> : <div className="empty-note">No open comments on this page. Write one above, or with the comment tool (C) drag a box over the cards or click a card.</div>}
+      {here.length ? null : (
+        <div className="empty-state">
+          <span className="empty-state-glyph" aria-hidden>
+            <MessageSquare size={16} strokeWidth={1.75} />
+          </span>
+          <span className="empty-state-line">
+            {READ_ONLY
+              ? "No open comments on this page."
+              : "No open comments yet. Write one above, or press C and drag a box over the cards."}
+          </span>
+        </div>
+      )}
       {here.map((comment) => (
         <Thread key={comment.id} editor={editor} comment={comment} />
       ))}
@@ -172,7 +183,6 @@ function Column({ status, title, empty, cards, pageTitles, onOpen }: { status: C
       <button className="column-head" aria-expanded={!shut} onClick={flip}>
         <ChevronRight className="column-chevron" size={14} strokeWidth={1.75} />
         <span>{title}</span>
-        <span className="column-count">{cards.length}</span>
       </button>
       {shut ? null : (
         <SortableContext items={cards.map((c) => c.id)} strategy={verticalListSortingStrategy}>
@@ -235,11 +245,7 @@ export function Panel({ editor }: { editor: Editor }) {
   const [open, setOpen] = useState(() => stored(OPEN_KEY) === "open");
   const [width, setWidth] = useState(() => Math.min(MAX_W, Math.max(MIN_W, Number(stored(WIDTH_KEY)) || 340)));
   const [tab, setTab] = useState<"comments" | "board">("comments");
-  const all = useValue(comments);
-  const page = useValue("page", () => editor.getCurrentPageId().slice("page:".length), [editor]);
   const dragging = useRef(false);
-  let waiting = 0;
-  for (const comment of all) if (comment.page === page && comment.status !== "resolved") waiting += 1;
   useEffect(() => {
     document.documentElement.style.setProperty("--panel-w", `${open ? width : 0}px`);
   }, [open, width]);
@@ -252,26 +258,28 @@ export function Panel({ editor }: { editor: Editor }) {
   };
   return (
     <>
-      <button className={open ? "panel-toggle" : "panel-toggle shut pane"} aria-label={open ? "Hide comments" : "Show comments"} aria-expanded={open} onClick={toggle}>
-        <PanelRight size={16} strokeWidth={1.75} />
-        {!open && waiting ? <span className="count">{waiting}</span> : null}
-      </button>
+      {!open ? (
+        <button className="panel-toggle shut pane" aria-label="Show comments" aria-expanded={open} onClick={toggle}>
+          <PanelRight size={16} strokeWidth={1.75} />
+        </button>
+      ) : null}
       <aside className="side-panel pane" style={{ width, transform: open ? "none" : "translateX(calc(100% + 24px))", visibility: open ? "visible" : "hidden" }} aria-label="Comments">
         <header className="panel-head">
-          <span className="rail-board">{tab === "comments" ? "Comments" : "Board"}</span>
+          <nav className="panel-tabs" role="tablist" aria-label="Comments view">
+            <button role="tab" aria-selected={tab === "comments"} className="pill" onClick={() => setTab("comments")}>
+              <MessageSquare size={14} strokeWidth={1.75} />
+              Comments
+            </button>
+            <button role="tab" aria-selected={tab === "board"} className="pill" onClick={() => setTab("board")}>
+              <KanbanSquare size={14} strokeWidth={1.75} />
+              Board
+            </button>
+          </nav>
+          <button className="icon-button" aria-label="Hide comments" aria-expanded={open} onClick={toggle}>
+            <PanelRight size={16} strokeWidth={1.75} />
+          </button>
         </header>
         <div className="panel-body">{tab === "comments" ? <CommentsTab editor={editor} /> : <BoardTab editor={editor} onOpen={() => setTab("comments")} />}</div>
-        <nav className="panel-tabs" role="tablist">
-          <button role="tab" aria-selected={tab === "comments"} className="pill" onClick={() => setTab("comments")}>
-            <MessageSquare size={14} strokeWidth={1.75} />
-            Comments
-            {waiting ? <span className="count">{waiting}</span> : null}
-          </button>
-          <button role="tab" aria-selected={tab === "board"} className="pill" onClick={() => setTab("board")}>
-            <KanbanSquare size={14} strokeWidth={1.75} />
-            Board
-          </button>
-        </nav>
       </aside>
       {open ? (
         <div

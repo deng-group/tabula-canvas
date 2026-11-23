@@ -58,6 +58,7 @@
   --radius-card: 10px;
   --radius-pane: var(--radius-xl);
   --pane-shadow: var(--glass-lift);
+  --control-shadow: rgb(0 0 0 / 0.14) 0 1px 2px;
   font-family: var(--sans);
   font-size: 13px;
   line-height: 1.5;
@@ -142,7 +143,7 @@ button { font: inherit; color: inherit; }
 
 /* The rail, left, after folio's: a pane inset from the window, its toggle fixed in the top-left corner. */
 :root { --rail-w: 232px; --panel-w: 0px; --inset: 12px; }
-.rail { top: var(--inset); bottom: var(--inset); left: var(--inset); display: flex; flex-direction: column; overflow: hidden; background: var(--panel-fill); -webkit-backdrop-filter: blur(var(--panel-blur)) saturate(220%); backdrop-filter: blur(var(--panel-blur)) saturate(220%); transition: transform var(--dur) var(--ease), visibility var(--dur); }
+.rail { top: var(--inset); bottom: var(--inset); left: var(--inset); display: flex; flex-direction: column; overflow: hidden; background: var(--panel-fill); -webkit-backdrop-filter: blur(var(--panel-blur)) saturate(220%); backdrop-filter: blur(var(--panel-blur)) saturate(220%); }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .rail { background: var(--paper); }
 }
@@ -150,11 +151,11 @@ button { font: inherit; color: inherit; }
 .rail-toggle.shut { top: var(--inset); left: var(--inset); width: 44px; height: 44px; border-radius: var(--radius-pane); }
 .rail-toggle:hover { color: var(--ink); background: var(--whisper); }
 .rail-toggle.shut:hover { background: var(--glass-fill); }
-.rail-head { display: flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 12px 0 46px; }
+.rail-head { display: flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 8px 0 12px; }
 .rail-home { flex: none; }
-.rail-board { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.panel-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 500; color: var(--ink); }
 .rail-section { display: flex; flex-direction: column; gap: 1px; padding: 6px; border-top: 1px solid var(--line-soft); overflow-y: auto; }
-.rail-label { font-size: 11px; color: var(--ink-faint); padding: 6px 8px 4px; }
+.rail-label { font-size: 10px; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-faint); padding: 8px 8px 4px; }
 .rail-row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: var(--ink-muted); cursor: pointer; text-align: left; }
 .rail-row:hover { background: var(--whisper); color: var(--ink); }
 .rail-row[aria-current="page"] { background: var(--ash); color: var(--ink); font-weight: 500; }
@@ -162,7 +163,7 @@ button { font: inherit; color: inherit; }
 .rail-row-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rail-input { height: 32px; margin: 0; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--raised); font: inherit; outline: 0; }
 .rail-var { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 4px 0 10px; color: var(--ink-muted); }
-.rail-var-value { font-family: var(--mono); font-size: 12px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.rail-var-value { flex: none; padding: 2px 8px; border-radius: 9999px; background: var(--whisper); font-family: var(--mono); font-size: 12px; line-height: 1.4; color: var(--ink); font-variant-numeric: tabular-nums; }
 .icon-button.small { width: 26px; height: 26px; }
 .rail-resizer { position: fixed; z-index: 402; top: calc(var(--inset) + 14px); bottom: calc(var(--inset) + 14px); width: 8px; cursor: col-resize; touch-action: none; }
 .rail-resizer::before { content: ""; position: absolute; inset-block: 0; left: 3px; width: 2px; background: transparent; transition: background var(--dur-fast) var(--ease); }
@@ -192,7 +193,7 @@ button { font: inherit; color: inherit; }
 .card-chart { width: 100%; height: 100%; padding: 6px 4px 2px; box-sizing: border-box; }
 
 /* The right panel, after folio's: comments and the board, tabs at the foot, its toggle fixed in the top-right corner. */
-.side-panel { top: var(--inset); bottom: var(--inset); right: var(--inset); display: flex; flex-direction: column; overflow: hidden; background: var(--panel-fill); -webkit-backdrop-filter: blur(var(--panel-blur)) saturate(220%); backdrop-filter: blur(var(--panel-blur)) saturate(220%); transition: transform var(--dur) var(--ease), visibility var(--dur); }
+.side-panel { top: var(--inset); bottom: var(--inset); right: var(--inset); display: flex; flex-direction: column; overflow: hidden; background: var(--panel-fill); -webkit-backdrop-filter: blur(var(--panel-blur)) saturate(220%); backdrop-filter: blur(var(--panel-blur)) saturate(220%); }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .side-panel { background: var(--paper); }
 }
@@ -200,13 +201,15 @@ button { font: inherit; color: inherit; }
 .panel-toggle.shut { top: var(--inset); right: var(--inset); height: 44px; min-width: 44px; padding: 0 12px; border-radius: var(--radius-pane); }
 .panel-toggle:hover { color: var(--ink); background: var(--whisper); }
 .panel-toggle.shut:hover { background: var(--glass-fill); }
-.panel-head { display: flex; align-items: center; min-height: 44px; padding: 0 46px 0 16px; }
+.panel-head { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 8px 0 16px; }
 .panel-body { flex: 1; min-height: 0; overflow-y: auto; border-top: 1px solid var(--line-soft); scrollbar-gutter: stable; }
-.panel-tabs { display: flex; gap: 2px; padding: 6px; border-top: 1px solid var(--line-soft); }
-.panel-tabs .pill { flex: 1; justify-content: center; }
-.panel-tabs .pill[aria-selected="true"] { background: var(--ink); color: var(--paper); }
-.panel-tabs .pill[aria-selected="true"] .count { background: var(--paper); color: var(--ink); }
-.count { min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9999px; background: var(--ink); color: var(--paper); font-family: var(--mono); font-size: 11px; display: inline-grid; place-items: center; }
+/* The Comments/Board switch: cavitas's Segmented, a whisper track with the chosen pill lifted on raised. It is the
+   panel header's leading content; the collapse button stands past it at the trailing edge. */
+.panel-tabs { display: flex; gap: 2px; flex: 1; min-width: 0; padding: 2px; border-radius: 9999px; background: var(--whisper); }
+.panel-tabs .pill { flex: 1; justify-content: center; height: 28px; border-radius: 9999px; color: var(--ink-muted); }
+.panel-tabs .pill:hover { background: transparent; color: var(--ink); }
+.panel-tabs .pill[aria-selected="true"] { background: var(--raised); color: var(--ink); box-shadow: var(--control-shadow); }
+.panel-tabs .pill[aria-selected="true"]:hover { background: var(--raised); color: var(--ink); }
 
 .thread-list { display: flex; flex-direction: column; gap: 8px; padding: 10px; }
 .thread { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--line-soft); border-radius: var(--radius-sm); background: rgb(255 255 255 / 0.55); }
@@ -217,7 +220,6 @@ button { font: inherit; color: inherit; }
 .thread-status { color: var(--ink-muted); font-size: 12px; }
 .thread[data-status="answered"] .thread-status { color: var(--ok); }
 .thread-age { color: var(--ink-faint); font-size: 11px; margin-left: auto; font-family: var(--mono); }
-.thread-more { color: var(--ink-faint); font-size: 11px; }
 .thread-resolve { position: absolute; top: 8px; left: 8px; opacity: 0; transition: opacity var(--dur-fast) var(--ease); }
 .thread:hover .thread-resolve, .thread:focus-within .thread-resolve { opacity: 1; }
 .message { padding: 8px 10px; border-radius: var(--radius-sm); background: var(--whisper); }
@@ -225,11 +227,15 @@ button { font: inherit; color: inherit; }
 .message-author { font-size: 11px; color: var(--ink-faint); margin-bottom: 2px; }
 .message-shot { display: block; max-width: 100%; border-radius: 6px; border: 1px solid var(--line-soft); }
 .empty-note { color: var(--ink-muted); padding: 16px; max-width: 40ch; }
+/* A designed empty state: a quiet whisper block with a glyph and a hint line. */
+.empty-state { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 26px 20px; text-align: center; }
+.empty-state-glyph { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: var(--whisper); box-shadow: inset 0 0 0 1px var(--line-soft); color: var(--ink-faint); }
+.empty-state-line { color: var(--ink-faint); font-size: 12px; line-height: 1.45; max-width: 32ch; }
 
 .columns { display: flex; flex-direction: column; gap: 6px; padding: 10px; }
 .column { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: var(--radius-sm); border: 1px solid transparent; transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease); }
 .column.over { background: var(--whisper); border-color: var(--line-strong); }
-.column-head { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 28px; padding: 0 6px 0 2px; border: 0; border-radius: 8px; background: transparent; font-weight: 500; color: var(--ink); cursor: pointer; text-align: left; }
+.column-head { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 28px; padding: 0 6px 0 2px; border: 0; border-radius: 8px; background: transparent; font-size: 10px; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-muted); cursor: pointer; text-align: left; }
 .column-head:hover { background: var(--whisper); }
 .column-chevron { color: var(--ink-faint); transition: transform var(--dur-fast) var(--ease); }
 .column-head[aria-expanded="true"] .column-chevron { transform: rotate(90deg); }
@@ -243,7 +249,6 @@ button { font: inherit; color: inherit; }
 .comment-send:hover:not(:disabled) { background: #000; }
 .comment-send:disabled { background: var(--ash); color: var(--ink-faint); cursor: default; }
 .thread-scope { font-size: 11px; color: var(--ink-faint); }
-.column-count { font-family: var(--mono); font-size: 11px; color: var(--ink-faint); }
 .column-empty { color: var(--ink-faint); font-size: 12px; padding: 6px 2px; }
 .task { padding: 8px 10px; border: 1px solid var(--line-soft); border-radius: var(--radius-sm); background: var(--raised); cursor: grab; display: flex; flex-direction: column; gap: 4px; touch-action: none; }
 .task:hover { border-color: var(--line); }
