@@ -139,6 +139,36 @@ export const activeCard = atom<string | null>("activeCard", null);
 /** The collapsed cards whose popout is open. */
 export const openPopouts = atom<string[]>("openPopouts", []);
 export const searching = atom<boolean>("searching", false);
+/** The transient confirmation pill at the foot of the window ("Copied <link>"). */
+export const notice = atom<{ id: number; text: string } | null>("notice", null);
+
+let noticeSeq = 0;
+
+/** Put text on the clipboard; on a plain-http host (VS Code port forwarding) the async API is missing, so fall back to execCommand. */
+export async function copyText(text: string): Promise<void> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return;
+    }
+  } catch {
+    // fall through to the execCommand path
+  }
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.setAttribute("readonly", "");
+  area.style.position = "fixed";
+  area.style.opacity = "0";
+  document.body.appendChild(area);
+  area.select();
+  document.execCommand("copy");
+  area.remove();
+}
+
+/** Raise the transient confirmation pill; the newest copy replaces the last. */
+export function say(text: string): void {
+  notice.set({ id: ++noticeSeq, text });
+}
 
 export const cardKey = (page: string, card: string) => `${page}/${card}`;
 

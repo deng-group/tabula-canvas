@@ -4,10 +4,10 @@
  * renamed by a double-click, added at the foot. Under the pages, the current page's variables, each with a button to
  * put its control on the canvas when it has none there.
  */
-import { Check, PanelLeft, Plus, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { Check, House, Link2, PanelLeft, Plus, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useValue, type Editor } from "tldraw";
-import { addControl, addPage, board, deletePage, READ_ONLY, renamePage, values } from "./model";
+import { addControl, addPage, board, copyText, deletePage, READ_ONLY, renamePage, say, TOKEN, values } from "./model";
 
 const OPEN_KEY = "tabula.rail";
 const WIDTH_KEY = "tabula.rail.width";
@@ -86,9 +86,22 @@ function PageRow({ editor, id, title, current }: { editor: Editor; id: string; t
           </button>
         </span>
       ) : (
-        <button className="icon-button small rail-row-delete" aria-label={`Delete page ${title}`} onClick={() => setConfirming(true)}>
-          <Trash2 size={13} strokeWidth={1.75} />
-        </button>
+        <>
+          <button
+            className="icon-button small rail-row-copy"
+            aria-label="Copy page link"
+            data-tip="Copy page link"
+            onClick={() => {
+              void copyText(`${TOKEN}/${id}`);
+              say(`Copied ${TOKEN}/${id}`);
+            }}
+          >
+            <Link2 size={13} strokeWidth={1.75} />
+          </button>
+          <button className="icon-button small rail-row-delete" aria-label={`Delete page ${title}`} onClick={() => setConfirming(true)}>
+            <Trash2 size={13} strokeWidth={1.75} />
+          </button>
+        </>
       )}
     </div>
   );
@@ -132,6 +145,9 @@ export function Rail({ editor }: { editor: Editor }) {
       </button>
       <aside className="rail pane" style={{ width, transform: open ? "none" : `translateX(calc(-100% - 24px))`, visibility: open ? "visible" : "hidden" }} aria-label="Pages">
         <header className="rail-head">
+          <button className="icon-button rail-home" aria-label="Back to the workspace home" onClick={() => location.assign("/")}>
+            <House size={16} strokeWidth={1.75} />
+          </button>
           <span className="rail-board">{loaded?.title}</span>
         </header>
         <div className="rail-section">

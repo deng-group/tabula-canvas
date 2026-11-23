@@ -6,11 +6,11 @@
  * column, arrange them in columns, connect two of them, or copy a card's link.
  */
 import { ArrowRight, ChevronLeft, ChevronRight, Columns3, Eye, Hand, Link2, Maximize, MessageSquare, Minus, MousePointer2, Plus, Rows3, Search, Trash2, Type, type LucideIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { useEditor, useValue, type Editor } from "tldraw";
 import { CARD, type CardShape } from "./CardShape";
-import { addArrow, addTextCard, arrangeCards, board, deleteCard, READ_ONLY, restoreCard, searching, stackCards, tool, type Tool } from "./model";
-import { addressOf, goTo } from "./navigate";
+import { addArrow, addTextCard, arrangeCards, board, copyText, deleteCard, READ_ONLY, restoreCard, say, searching, stackCards, TOKEN, tool, type Tool } from "./model";
+import { goTo } from "./navigate";
 import { pushUndo, redo, undo } from "./undo";
 
 const ALL_TOOLS: { tool: Tool; label: string; key: string; icon: LucideIcon }[] = [
@@ -174,7 +174,6 @@ function Story({ editor }: { editor: Editor }) {
 /** What can be done with the selected cards. */
 function SelectionBar({ editor }: { editor: Editor }) {
   const ids = useValue("selected ids", () => selectedCards(editor).map((c) => c.props.card).join(","), [editor]);
-  const [copied, setCopied] = useState(false);
   if (!ids) return null;
   const cards = ids.split(",");
   const page = pageOf(editor);
@@ -202,13 +201,12 @@ function SelectionBar({ editor }: { editor: Editor }) {
         <button
           className="text-button"
           onClick={() => {
-            void navigator.clipboard?.writeText(addressOf(page, cards[0]));
-            setCopied(true);
-            setTimeout(() => setCopied(false), 1200);
+            void copyText(`${TOKEN}/${page}/${cards[0]}`);
+            say(`Copied ${TOKEN}/${page}/${cards[0]}`);
           }}
         >
           <Link2 size={15} strokeWidth={1.75} />
-          {copied ? "Copied" : "Copy link"}
+          Copy link
         </button>
       ) : null}
     </div>

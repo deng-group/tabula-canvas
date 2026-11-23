@@ -23,6 +23,7 @@ import {
   cardStates,
   loadBoard,
   loadComments,
+  notice,
   pageIdOf,
   problem,
   READ_ONLY,
@@ -50,6 +51,24 @@ function InFront() {
       <CommentLayer />
       <TextPlacer />
     </>
+  );
+}
+
+/** The transient "Copied <link>" pill at the foot of the window, up for two seconds, taking no pointer events. */
+function Notice() {
+  const seen = useValue(notice);
+  const [shown, setShown] = useState<{ id: number; text: string } | null>(null);
+  useEffect(() => {
+    if (!seen) return;
+    setShown(seen);
+    const timer = setTimeout(() => setShown(null), 2000);
+    return () => clearTimeout(timer);
+  }, [seen]);
+  if (!shown) return null;
+  return (
+    <div className="notice" role="status">
+      {shown.text}
+    </div>
   );
 }
 
@@ -441,6 +460,7 @@ export function App() {
         </>
       ) : null}
       {message && !SHOT_PAGE ? <div className="problem">{message}</div> : null}
+      <Notice />
     </div>
   );
 }
