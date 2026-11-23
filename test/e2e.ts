@@ -330,7 +330,7 @@ try {
   check("a board column collapses from its header", (await page.locator("section.column[aria-label='Done'] .column-head").getAttribute("aria-expanded")) === "false");
   await page.getByRole("tab", { name: "Comments" }).click();
   await page.getByLabel("Comment on this page").fill("the whole page looks off");
-  await page.locator(".thread-list > .comment-input .comment-send").click();
+  await page.locator(".comments-foot .comment-send").click();
   await page.waitForFunction(() => [...document.querySelectorAll(".thread")].some((t) => t.textContent?.includes("the whole page looks off")), null, { timeout: 30_000 });
   const pageWide = ((await (await fetch(`${base}/api/comments`)).json()) as { region: unknown; thread: { text: string; shot?: string }[] }[]).find((c) => c.thread[0]?.text === "the whole page looks off");
   check("the send button sends a comment on the whole page", !!pageWide && pageWide.region === null, JSON.stringify(pageWide?.region));

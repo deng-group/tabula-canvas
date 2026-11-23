@@ -108,8 +108,8 @@ function CommentsTab({ editor }: { editor: Editor }) {
   for (const comment of all) if (comment.page === page && comment.status !== "resolved") here.push(comment);
   here.sort((a, b) => ORDER[a.status] - ORDER[b.status] || rankOf(a) - rankOf(b));
   return (
+    <div className="comments-tab">
     <div className="thread-list">
-      {READ_ONLY ? null : <CommentInput placeholder="Comment on this page" label="Comment on this page" onSend={(text) => addComment(page, null, text, `${Date.now()}-${Math.random().toString(36).slice(2)}`)} />}
       {here.length ? null : (
         <div className="empty-state">
           <span className="empty-state-glyph" aria-hidden>
@@ -118,13 +118,19 @@ function CommentsTab({ editor }: { editor: Editor }) {
           <span className="empty-state-line">
             {READ_ONLY
               ? "No open comments on this page."
-              : "No open comments yet. Write one above, or press C and drag a box over the cards."}
+              : "No open comments yet. Write one below, or press C and drag a box over the cards."}
           </span>
         </div>
       )}
       {here.map((comment) => (
         <Thread key={comment.id} editor={editor} comment={comment} />
       ))}
+    </div>
+    {READ_ONLY ? null : (
+      <div className="comments-foot">
+        <CommentInput placeholder="Comment on this page" label="Comment on this page" onSend={(text) => addComment(page, null, text, `${Date.now()}-${Math.random().toString(36).slice(2)}`)} />
+      </div>
+    )}
     </div>
   );
 }

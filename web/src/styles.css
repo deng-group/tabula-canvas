@@ -214,6 +214,10 @@ button { font: inherit; color: inherit; }
 .panel-tabs .pill[aria-selected="true"]:hover { background: var(--raised); color: var(--ink); }
 
 .thread-list { display: flex; flex-direction: column; gap: 8px; padding: 8px; }
+.panel-body:has(.comments-tab) { display: flex; flex-direction: column; overflow: hidden; }
+.comments-tab { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.comments-tab .thread-list { flex: 1; min-height: 0; overflow-y: auto; }
+.comments-foot { flex: none; padding: var(--header-pad); border-top: 1px solid var(--line-soft); }
 .thread { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--line-soft); border-radius: var(--radius-sm); background: rgb(255 255 255 / 0.55); }
 .thread.open { border-color: var(--line-strong); background: var(--raised); }
 .thread-press { display: flex; flex-direction: column; gap: 8px; cursor: pointer; outline: 0; }
