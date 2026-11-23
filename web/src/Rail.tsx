@@ -10,7 +10,7 @@ import { arrayMove, SortableContext, useSortable, verticalListSortingStrategy } 
 import { CSS } from "@dnd-kit/utilities";
 import { useEffect, useRef, useState } from "react";
 import { useValue, type Editor } from "tldraw";
-import { addControl, addPage, board, deletePage, movePage, READ_ONLY, renamePage, say, values, copyPageReference } from "./model";
+import { addControl, addPage, board, deletePage, movePage, READ_ONLY, renamePage, say, values, copyPageReference, viewOnly } from "./model";
 
 const SLIDE = { duration: 200, easing: "cubic-bezier(0.16, 1, 0.3, 1)" };
 
@@ -45,7 +45,8 @@ function PageRow({ editor, id, title, current }: { editor: Editor; id: string; t
   const [renaming, setRenaming] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [draft, setDraft] = useState(title);
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id, disabled: READ_ONLY || renaming, transition: SLIDE });
+  const locked = useValue(viewOnly);
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id, disabled: READ_ONLY || locked || renaming, transition: SLIDE });
   const place = { transform: transform ? CSS.Translate.toString({ ...transform, x: 0 }) : undefined, transition };
   const finish = () => {
     setRenaming(false);
@@ -76,7 +77,7 @@ function PageRow({ editor, id, title, current }: { editor: Editor; id: string; t
         aria-current={current ? "page" : undefined}
         onClick={() => editor.setCurrentPage(`page:${id}` as never)}
         onDoubleClick={() => {
-          if (READ_ONLY) return;
+          if (READ_ONLY || locked) return;
           setDraft(title);
           setRenaming(true);
         }}
@@ -104,9 +105,9 @@ function PageRow({ editor, id, title, current }: { editor: Editor; id: string; t
           >
             <Copy size={13} strokeWidth={1.75} />
           </button>
-          <button className="icon-button small rail-row-delete" aria-label={`Delete page ${title}`} onClick={() => setConfirming(true)}>
+          {locked ? null : <button className="icon-button small rail-row-delete" aria-label={`Delete page ${title}`} onClick={() => setConfirming(true)}>
             <Trash2 size={13} strokeWidth={1.75} />
-          </button>
+          </button>}
         </>
       )}
     </div>
@@ -121,6 +122,7 @@ export function Rail({ editor }: { editor: Editor }) {
   const loaded = useValue(board);
   const currentPage = useValue("page", () => editor.getCurrentPageId().slice("page:".length), [editor]);
   const held = useValue(values);
+  const locked = useValue(viewOnly);
   const dragging = useRef(false);
   const [order, setOrder] = useState<string[] | null>(null);
   const pointer = useSensor(PointerSensor, { activationConstraint: { distance: 4 } });
@@ -178,7 +180,7 @@ export function Rail({ editor }: { editor: Editor }) {
               })}
             </SortableContext>
           </DndContext>
-          {READ_ONLY ? null : adding ? (
+          {READ_ONLY || locked ? null : adding ? (
             <input
               className="rail-input"
               autoFocus
@@ -210,7 +212,7 @@ export function Rail({ editor }: { editor: Editor }) {
                 <div key={name} className="rail-var">
                   <span className="rail-row-title">{name}</span>
                   <span className="rail-var-value">{String(held[page.id]?.[name] ?? variable.value)}</span>
-                  {placed || READ_ONLY ? null : (
+                  {placed || READ_ONLY || locked ? null : (
                     <button className="icon-button small" aria-label={`Put the ${name} control on the canvas`} data-tip="Put its control on the canvas" onClick={() => void addControl(page.id, name, editor.getViewportPageBounds().center)}>
                       <SlidersHorizontal size={14} strokeWidth={1.75} />
                     </button>

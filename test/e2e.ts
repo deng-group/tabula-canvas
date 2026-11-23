@@ -472,6 +472,14 @@ try {
   await sorter.locator(".panel-toggle").click();
   await sorter.waitForTimeout(300);
   const copyOpen = await sorter.locator(".panel-copy").boundingBox();
+  await sorter.getByRole("button", { name: "Read only" }).click();
+  await sorter.waitForTimeout(300);
+  const lockedState = await sorter.evaluate(() => ({ toolbar: document.querySelectorAll(".toolbar").length, readonly: (window as unknown as { __TABULA_EDITOR__: { getInstanceState(): { isReadonly: boolean } } }).__TABULA_EDITOR__.getInstanceState().isReadonly, newPage: [...document.querySelectorAll(".rail-row")].some((row) => row.textContent === "New page") }));
+  check("Read only hides the tool row and locks the canvas and the page list", lockedState.toolbar === 0 && lockedState.readonly && !lockedState.newPage, JSON.stringify(lockedState));
+  await sorter.getByRole("button", { name: "Read only" }).click();
+  await sorter.waitForTimeout(300);
+  const unlockedState = await sorter.evaluate(() => ({ toolbar: document.querySelectorAll(".toolbar").length, readonly: (window as unknown as { __TABULA_EDITOR__: { getInstanceState(): { isReadonly: boolean } } }).__TABULA_EDITOR__.getInstanceState().isReadonly }));
+  check("Read only switched off brings the tool row back and unlocks the canvas", unlockedState.toolbar === 1 && !unlockedState.readonly, JSON.stringify(unlockedState));
   check("the right panel's Copy page reference shows open and shut, in one place", !!copyShut && !!copyOpen && copyShut.x === copyOpen.x && copyShut.y === copyOpen.y, `${JSON.stringify(copyShut)} ${JSON.stringify(copyOpen)}`);
   await sorter.close();
   spawnSync(TABULA, ["stop", wsRoot], { encoding: "utf8" });

@@ -27,6 +27,7 @@ import {
   pageIdOf,
   problem,
   READ_ONLY,
+  viewOnly,
   saveCard,
   setValue,
   shapeIdOf,
@@ -94,7 +95,7 @@ const VIEW_KEY = `tabula.view.${TOKEN}`;
 
 /** The server's own changes go in on the read-only address too, where tldraw otherwise refuses every change. */
 function unlocked(editor: Editor, change: () => void): void {
-  if (!READ_ONLY) return change();
+  if (!editor.getInstanceState().isReadonly) return change();
   editor.updateInstanceState({ isReadonly: false });
   try {
     change();
@@ -285,7 +286,7 @@ function takeContent(editor: Editor): () => void {
   editor.registerExternalContentHandler("text", async ({ text, point }) => fromText(text, place(point)));
   const onPaste = (event: ClipboardEvent) => {
     const target = document.activeElement;
-    if (READ_ONLY || (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || (target as HTMLElement).isContentEditable))) return;
+    if (READ_ONLY || viewOnly.get() || (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || (target as HTMLElement).isContentEditable))) return;
     const files = [...(event.clipboardData?.files ?? [])];
     const text = event.clipboardData?.getData("text/plain") ?? "";
     if (!files.length && !text.trim()) return;
@@ -431,9 +432,15 @@ export function App() {
   const [editor, setEditor] = useState<Editor | null>(null);
   const message = useValue(problem);
   const look = useValue("look", () => board.get()?.look ?? "cards", []);
+  const locked = useValue(viewOnly);
   useEffect(() => {
     document.documentElement.dataset.look = look;
   }, [look]);
+  useEffect(() => {
+    if (!editor || READ_ONLY) return;
+    if (locked) editor.setCurrentTool("select");
+    editor.updateInstanceState({ isReadonly: locked });
+  }, [editor, locked]);
   useEffect(() => {
     if (!editor) return;
     (window as unknown as { __TABULA_EDITOR__: Editor }).__TABULA_EDITOR__ = editor;
@@ -465,7 +472,7 @@ export function App() {
       {editor && !SHOT_PAGE ? (
         <>
           <Rail editor={editor} />
-          <Toolbar editor={editor} />
+          {locked ? null : <Toolbar editor={editor} />}
           <Panel editor={editor} />
           <SearchDialog editor={editor} />
         </>

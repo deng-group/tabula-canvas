@@ -12,11 +12,11 @@
 import { closestCorners, DndContext, DragOverlay, PointerSensor, useDroppable, useSensor, useSensors, type DragEndEvent, type DragStartEvent } from "@dnd-kit/core";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Check, ChevronRight, KanbanSquare, Copy, MessageSquare, PanelRight } from "lucide-react";
+import { Check, ChevronRight, KanbanSquare, Copy, Lock, LockOpen, MessageSquare, PanelRight } from "lucide-react";
 import { CommentInput } from "./CommentInput";
 import { useEffect, useRef, useState } from "react";
 import { useValue, type Editor } from "tldraw";
-import { addComment, BASE, board, comments, moveComment, openComment, rankOf, READ_ONLY, replyComment, resolveComment, say, type BoardComment, type CommentStatus, copyPageReference } from "./model";
+import { addComment, BASE, board, comments, moveComment, openComment, rankOf, READ_ONLY, replyComment, resolveComment, say, type BoardComment, type CommentStatus, copyPageReference, setViewOnly, viewOnly } from "./model";
 
 const OPEN_KEY = "tabula.panel";
 const WIDTH_KEY = "tabula.panel.width";
@@ -252,6 +252,7 @@ export function Panel({ editor }: { editor: Editor }) {
   const [width, setWidth] = useState(() => Math.min(MAX_W, Math.max(MIN_W, Number(stored(WIDTH_KEY)) || 340)));
   const [tab, setTab] = useState<"comments" | "board">("comments");
   const page = useValue("page", () => editor.getCurrentPageId().slice("page:".length), [editor]);
+  const locked = useValue(viewOnly);
   const dragging = useRef(false);
   useEffect(() => {
     document.documentElement.style.setProperty("--panel-w", `${open ? width : 0}px`);
@@ -265,6 +266,11 @@ export function Panel({ editor }: { editor: Editor }) {
   };
   return (
     <>
+      {READ_ONLY ? null : (
+        <button className={open ? "panel-lock" : "panel-lock shut"} aria-label="Read only" aria-pressed={locked} onClick={() => setViewOnly(!locked)}>
+          {locked ? <Lock size={16} strokeWidth={1.75} /> : <LockOpen size={16} strokeWidth={1.75} />}
+        </button>
+      )}
       <button
         className={open ? "panel-copy" : "panel-copy shut"}
         aria-label="Copy page reference"

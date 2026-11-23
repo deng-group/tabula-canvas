@@ -97,7 +97,7 @@ button { font: inherit; color: inherit; }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .pane { background: var(--paper); }
 }
-.toolbar, .rail, .rail-toggle, .side-panel, .panel-toggle, .panel-copy { position: fixed; z-index: 400; }
+.toolbar, .rail, .rail-toggle, .side-panel, .panel-toggle, .panel-copy, .panel-lock { position: fixed; z-index: 400; }
 .rule { display: block; background: var(--line); width: 20px; height: 1px; margin: 4px auto; }
 .rule.vertical { width: 1px; height: 18px; margin: 0 4px; }
 
@@ -148,11 +148,11 @@ button { font: inherit; color: inherit; }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .rail { background: var(--paper); }
 }
-.rail-toggle, .panel-toggle, .panel-copy { top: var(--corner-x); z-index: 401; width: var(--corner-btn); height: var(--corner-btn); display: grid; place-items: center; padding: 0; border: 1px solid transparent; border-radius: var(--radius-xl); background: transparent; color: var(--ink-muted); cursor: pointer; transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease); }
+.rail-toggle, .panel-toggle, .panel-copy, .panel-lock { top: var(--corner-x); z-index: 401; width: var(--corner-btn); height: var(--corner-btn); display: grid; place-items: center; padding: 0; border: 1px solid transparent; border-radius: var(--radius-xl); background: transparent; color: var(--ink-muted); cursor: pointer; transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease); }
 .rail-toggle { left: var(--corner-x); }
-.rail-toggle.shut, .panel-toggle.shut, .panel-copy.shut { background: var(--glass-fill); border-color: var(--glass-edge); box-shadow: var(--glass-lift); -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(180%); backdrop-filter: blur(var(--glass-blur)) saturate(180%); }
-.rail-toggle:hover, .panel-toggle:hover, .panel-copy:hover { color: var(--ink); background: var(--whisper); }
-.rail-toggle.shut:hover, .panel-toggle.shut:hover, .panel-copy.shut:hover { background: var(--raised); }
+.rail-toggle.shut, .panel-toggle.shut, .panel-copy.shut, .panel-lock.shut { background: var(--glass-fill); border-color: var(--glass-edge); box-shadow: var(--glass-lift); -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(180%); backdrop-filter: blur(var(--glass-blur)) saturate(180%); }
+.rail-toggle:hover, .panel-toggle:hover, .panel-copy:hover, .panel-lock:hover { color: var(--ink); background: var(--whisper); }
+.rail-toggle.shut:hover, .panel-toggle.shut:hover, .panel-copy.shut:hover, .panel-lock.shut:hover { background: var(--raised); }
 .rail-head { display: flex; align-items: center; gap: var(--corner-gap); min-height: calc(var(--corner-btn) + 2 * var(--header-pad)); padding: var(--header-pad) var(--header-pad) var(--header-pad) calc(var(--header-pad) + var(--corner-btn) + var(--corner-gap)); box-sizing: border-box; }
 .rail-head .icon-button, .panel-head .icon-button { width: var(--corner-btn); height: var(--corner-btn); border-radius: var(--radius-xl); }
 .rail-title { margin: 0; padding: 6px 18px 14px; font-size: 16px; font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; color: var(--ink); overflow-wrap: anywhere; }
@@ -204,7 +204,9 @@ button { font: inherit; color: inherit; }
 }
 .panel-toggle { right: var(--corner-x); }
 .panel-copy { right: calc(var(--corner-x) + var(--corner-btn) + var(--corner-gap)); }
-.panel-head { display: flex; align-items: center; gap: var(--corner-gap); min-height: calc(var(--corner-btn) + 2 * var(--header-pad)); padding: var(--header-pad) calc(var(--header-pad) + 2 * (var(--corner-btn) + var(--corner-gap))) var(--header-pad) var(--header-pad); box-sizing: border-box; }
+.panel-lock { right: calc(var(--corner-x) + 2 * (var(--corner-btn) + var(--corner-gap))); }
+.panel-lock[aria-pressed="true"], .panel-lock[aria-pressed="true"]:hover { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+.panel-head { display: flex; align-items: center; gap: var(--corner-gap); min-height: calc(var(--corner-btn) + 2 * var(--header-pad)); padding: var(--header-pad) calc(var(--header-pad) + 3 * (var(--corner-btn) + var(--corner-gap))) var(--header-pad) var(--header-pad); box-sizing: border-box; }
 .panel-body { flex: 1; min-height: 0; overflow-y: auto; border-top: 1px solid var(--line-soft); }
 /* The Comments/Board switch: cavitas's Segmented, a whisper track with the chosen pill lifted on raised. It is the
    panel header's leading content; the collapse button stands past it at the trailing edge. */

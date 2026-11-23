@@ -237,7 +237,7 @@ The user selects and drags (V), pans (H, two-finger scroll over anything, cards 
 Shift 1 to fit), clicks into a card to scroll inside it, writes text blocks (T, double-click to edit), comments (C),
 deletes (Delete) and undoes (Cmd/Ctrl+Z), searches (Cmd/Ctrl+K), drops or pastes files, addresses, DOIs and words onto
 the board, follows links and buttons (Back returns), and stacks, arranges, connects or copies the link of selected cards. The left panel lists the pages and the current
-page's variables, each page row's Copy page reference (copy icon, on hover or focus) puts a sentence on the clipboard naming the tabula board and page, its `<token>/<page>` link and the `tabula outline --page <page>` command that reads it, and the House button at its top returns to the workspace home; the right panel holds the page's comments and the Board (Queue, Answered, Held, Done), with a Copy page reference button beside its toggle for the current page, shown open or shut. Each panel's toggle stays in its window corner, open or shut.
+page's variables, each page row's Copy page reference (copy icon, on hover or focus) puts a sentence on the clipboard naming the tabula board and page, its `<token>/<page>` link and the `tabula outline --page <page>` command that reads it, and the House button at its top returns to the workspace home; the right panel holds the page's comments and the Board (Queue, Answered, Held, Done), with a Copy page reference button beside its toggle for the current page, shown open or shut, and a Read only switch (lock icon, remembered per board in that browser) that locks the canvas and the page list and hides the tool row. Each panel's toggle stays in its window corner, open or shut.
 
 ## The read-only address
 

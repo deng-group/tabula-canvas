@@ -139,6 +139,25 @@ export const activeCard = atom<string | null>("activeCard", null);
 /** The collapsed cards whose popout is open. */
 export const openPopouts = atom<string[]>("openPopouts", []);
 export const searching = atom<boolean>("searching", false);
+
+const VIEW_ONLY_KEY = `tabula.viewOnly.${TOKEN}`;
+function storedViewOnly(): boolean {
+  try {
+    return localStorage.getItem(VIEW_ONLY_KEY) === "on";
+  } catch {
+    return false;
+  }
+}
+/** The right panel's Read only switch: the canvas takes no edits and the tool row is hidden, remembered per board in this browser. */
+export const viewOnly = atom<boolean>("viewOnly", storedViewOnly());
+export function setViewOnly(on: boolean): void {
+  try {
+    localStorage.setItem(VIEW_ONLY_KEY, on ? "on" : "off");
+  } catch {
+    // the switch still holds for this tab
+  }
+  viewOnly.set(on);
+}
 /** The transient confirmation pill at the foot of the window ("Copied <link>"). */
 export const notice = atom<{ id: number; text: string } | null>("notice", null);
 
