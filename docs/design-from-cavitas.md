@@ -114,3 +114,54 @@ What moves and what fades:
 - **Selection** (`styles.css` line 116): `background: var(--color-ink); color: var(--color-surface)`.
 - **No native tooltips** (`tooltips.md`): no DOM `title` anywhere; a control's name is its `aria-label`, and a longer
   word is `aria-description`. Tabula keeps its drawn `data-tip` tooltip for hints.
+
+## Round 2: the redesign made visible
+
+### What round 1 missed (critique of `after.png` against `cavitas-panel.png`)
+
+Round 1 swapped tabula's tokens for cavitas's and added the controls, but it did not change the panel's *structure*,
+so the before/after shots read as the same layout. Assessment A (design review; single-context — this session exposes
+no sub-agent tool and cannot display the shots, so the critique ran on the two source trees and the measured
+filmstrip) found, in priority order:
+
+1. **The panel motion was wrong.** Cavitas's own filmstrip (`cavitas-open-1..4.png`, captured from its built
+   `scene.html`) shows the pane opening in one frame — frames 2, 3 and 4 are byte-identical. `Panel.tsx` says it out
+   loud: "Nothing here is transitioned: the panel is a control surface". Round 1 gave tabula a 200ms slide; that is
+   *not* what cavitas does. The pane floats over the full-bleed canvas, so an instant `transform` + `visibility` flip
+   cannot make the canvas jump. **Fixed: the rail and side panel now open and close instantly, like cavitas.**
+2. **No hierarchy.** Section labels were 11px faint but not the 10px uppercase opened-up captions cavitas uses
+   (`.ws-recent-title`: `10px / 500 / 0.06em / uppercase / --color-ink-faint`); the board title had lost its weight.
+3. **Active row did not read.** The current page row used the ash fill but the row itself stayed visually a plain row.
+4. **Variables read as text, not values.** The value was a bare mono string; cavitas sets a reading right-aligned in
+   mono tabular at 12px (`ROW_FIELD`) beside its name.
+5. **The tabs were inverted pills, not a segmented control.** Cavitas's `Segmented` is a whisper track with the chosen
+   option lifted on `--color-raised` with a control shadow (`controls-inputs.tsx`), and that is the one control whose
+   look the Board/Comments switch must borrow.
+6. **The comments empty state and composer were plain text**, not a designed empty state.
+7. **The collapse button floated outside the header.** Cavitas groups its header buttons: Home leading, the level's
+   name, then the close at the trailing edge, and the floating toggle stands on the same box when shut.
+
+### ui-sdk.dev evaluated (2026-11-24, https://ui-sdk.dev/)
+
+Not used. It is an agent-behaviour SDK (a Next.js site teaching agents to write behaviours — `createResize`,
+`createViewport`, `createVirtualizer` — with poster-style demos), not a drop-in component set. Adopting it would add a
+worktree-local dependency and still require restyling everything to cavitas's tokens, and its visual language (giant
+`text-[15cqi]` headlines, decorative grid backdrops, coloured posters) is the opposite of cavitas's quiet 13px
+achromatic panel. The three controls tabula actually needs — a list row with hover actions, a segmented
+Comments/Board switch, and a badge for a variable value — are already specified in cavitas's own `controls-*.tsx` and
+are hand-written below, so there is nothing for ui-sdk.dev to provide.
+
+### What this round changes (the visible part)
+
+- **Panel header, both panes**: Home leading (rail only), the board/section name at 13px medium ink, and the collapse
+  button at the trailing edge inside the header; the floating toggle stays parked on the same box when shut.
+- **Section captions**: `10px / 500 / 0.06em / uppercase / --color-ink-faint`.
+- **Page rows**: 32px density; the current page keeps the ash fill plus a medium-ink name; copy/delete appear on
+  hover/focus in the row's own reserved column, like cavitas's `.setting-pin`.
+- **Variable rows**: name left, value right as a mono tabular reading (12px), the "put its control on the canvas"
+  button in the reserved column.
+- **Comments empty state and composer**: a quiet whisper block with a glyph and a hint line; the composer is cavitas's
+  pill field with a solid send.
+- **Comments/Board segmented control**: cavitas's `Segmented` (whisper track, `--control-shadow` on the chosen pill).
+- **Toast**: the "Copied <token>/<page>" notice uses cavitas's `tab-in` (opacity 0 → 1, `translate3d(0, 5px, 0) → none`,
+  200ms `--ease`).
