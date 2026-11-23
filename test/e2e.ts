@@ -450,6 +450,25 @@ try {
   await cross.waitForURL((url) => url.pathname.includes(`/${tokenAlpha}/`) && url.searchParams.get("page") === "one", { timeout: 10_000 });
   check("a <token>/<page> link on another board navigates there", true, cross.url());
   await cross.close();
+  spawnSync(TABULA, ["page", "add", "two", "--title", "Two", "--board", alphaDir], { encoding: "utf8" });
+  spawnSync(TABULA, ["page", "add", "three", "--title", "Three", "--board", alphaDir], { encoding: "utf8" });
+  const sorter = await browser.newPage({ viewport: { width: 1400, height: 800 } });
+  sorter.on("pageerror", (error) => errors.push(String(error)));
+  await sorter.goto(`${wsOrigin}/${tokenAlpha}/?page=one`);
+  await sorter.locator(".rail-row-wrap").nth(2).waitFor({ timeout: 20_000 });
+  const firstRow = (await sorter.locator(".rail-row-wrap").nth(0).boundingBox())!;
+  const lastRow = (await sorter.locator(".rail-row-wrap").nth(2).boundingBox())!;
+  await sorter.mouse.move(firstRow.x + 30, firstRow.y + firstRow.height / 2);
+  await sorter.mouse.down();
+  for (let step = 1; step <= 10; step++) await sorter.mouse.move(firstRow.x + 30, firstRow.y + firstRow.height / 2 + ((lastRow.y - firstRow.y + 4) * step) / 10);
+  await sorter.waitForTimeout(250);
+  const liftedRow = await sorter.locator(".rail-row-wrap.lifted").boundingBox();
+  check("a dragged page row follows the pointer", !!liftedRow && Math.abs(liftedRow.y - lastRow.y) < 12, `${firstRow.y} -> ${liftedRow?.y}`);
+  await sorter.mouse.up();
+  await sorter.waitForFunction(() => document.querySelectorAll(".rail-row-wrap")[2]?.textContent === "One", null, { timeout: 5_000 });
+  const savedOrder = (JSON.parse(readFileSync(join(alphaDir, "board.json"), "utf8")) as { pages: string[] }).pages;
+  check("dropping a page row saves the new page order", savedOrder.join(",") === "two,three,one", savedOrder.join(","));
+  await sorter.close();
   spawnSync(TABULA, ["stop", wsRoot], { encoding: "utf8" });
   rmSync(wsDir, { recursive: true, force: true });
 

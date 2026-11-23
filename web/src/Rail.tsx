@@ -5,9 +5,14 @@
  * put its control on the canvas when it has none there.
  */
 import { Check, House, Link2, PanelLeft, Plus, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { closestCenter, DndContext, PointerSensor, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
+import { arrayMove, SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import { useEffect, useRef, useState } from "react";
 import { useValue, type Editor } from "tldraw";
-import { addControl, addPage, board, copyText, deletePage, READ_ONLY, renamePage, say, TOKEN, values } from "./model";
+import { addControl, addPage, board, copyText, deletePage, movePage, READ_ONLY, renamePage, say, TOKEN, values } from "./model";
+
+const SLIDE = { duration: 200, easing: "cubic-bezier(0.16, 1, 0.3, 1)" };
 
 const OPEN_KEY = "tabula.rail";
 const WIDTH_KEY = "tabula.rail.width";
@@ -40,6 +45,8 @@ function PageRow({ editor, id, title, current }: { editor: Editor; id: string; t
   const [renaming, setRenaming] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [draft, setDraft] = useState(title);
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id, disabled: READ_ONLY || renaming, transition: SLIDE });
+  const place = { transform: transform ? CSS.Translate.toString({ ...transform, x: 0 }) : undefined, transition };
   const finish = () => {
     setRenaming(false);
     if (draft.trim() && draft.trim() !== title) void renamePage(id, draft.trim());
@@ -63,7 +70,7 @@ function PageRow({ editor, id, title, current }: { editor: Editor; id: string; t
     void deletePage(id);
   };
   return (
-    <div className="rail-row-wrap">
+    <div ref={setNodeRef} style={place} className={isDragging ? "rail-row-wrap lifted" : "rail-row-wrap"} {...attributes} {...listeners} tabIndex={-1}>
       <button
         className="rail-row"
         aria-current={current ? "page" : undefined}
@@ -116,6 +123,18 @@ export function Rail({ editor }: { editor: Editor }) {
   const currentPage = useValue("page", () => editor.getCurrentPageId().slice("page:".length), [editor]);
   const held = useValue(values);
   const dragging = useRef(false);
+  const [order, setOrder] = useState<string[] | null>(null);
+  const pointer = useSensor(PointerSensor, { activationConstraint: { distance: 4 } });
+  const sensors = useSensors(...(READ_ONLY ? [] : [pointer]));
+  useEffect(() => setOrder(null), [loaded]);
+  const pages = loaded?.pages ?? [];
+  const ids = order ?? pages.map((p) => p.id);
+  const drop = ({ active, over }: DragEndEvent) => {
+    if (!over || active.id === over.id) return;
+    const moved = arrayMove(ids, ids.indexOf(String(active.id)), ids.indexOf(String(over.id)));
+    setOrder(moved);
+    void movePage(String(active.id), moved[moved.indexOf(String(active.id)) + 1] ?? null);
+  };
   useEffect(() => {
     document.documentElement.style.setProperty("--rail-w", `${open ? width : 0}px`);
   }, [open, width]);
@@ -152,9 +171,14 @@ export function Rail({ editor }: { editor: Editor }) {
         <h1 className="rail-title">{loaded?.title}</h1>
         <div className="rail-section">
           <div className="rail-label">Pages</div>
-          {loaded?.pages.map((p) => (
-            <PageRow key={p.id} editor={editor} id={p.id} title={p.title} current={p.id === currentPage} />
-          ))}
+          <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={drop}>
+            <SortableContext items={ids} strategy={verticalListSortingStrategy}>
+              {ids.map((pid) => {
+                const p = pages.find((candidate) => candidate.id === pid);
+                return p ? <PageRow key={p.id} editor={editor} id={p.id} title={p.title} current={p.id === currentPage} /> : null;
+              })}
+            </SortableContext>
+          </DndContext>
           {READ_ONLY ? null : adding ? (
             <input
               className="rail-input"

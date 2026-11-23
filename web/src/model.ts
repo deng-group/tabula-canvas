@@ -293,6 +293,8 @@ export const addPage = (id: string, title: string) => call("POST", "/api/pages",
 
 export const renamePage = (id: string, title: string) => call("PATCH", `/api/pages/${id}`, { title });
 
+export const movePage = (id: string, before: string | null) => call("POST", `/api/pages/${id}/move`, { before });
+
 export const addComment = (page: string, region: [number, number, number, number] | null, text: string, nonce: string, cards?: string[]) =>
   call("POST", "/api/comments", { page, region, text, nonce, cards }) as Promise<BoardComment>;
 
