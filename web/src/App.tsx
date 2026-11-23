@@ -74,6 +74,17 @@ function Notice() {
 
 const shapeUtils = [CardShapeUtil];
 
+/** tldraw's unlicensed watermark button carries a native title tooltip; the board has no native tooltips, so strip it. */
+function stripTldrawTitles(editor: Editor): () => void {
+  const strip = () => {
+    for (const el of editor.getContainer().querySelectorAll<HTMLElement>('[data-testid="tl-watermark-unlicensed"] button[title]')) el.removeAttribute("title");
+  };
+  strip();
+  const observer = new MutationObserver(strip);
+  observer.observe(editor.getContainer(), { subtree: true, childList: true, attributes: true, attributeFilter: ["title"] });
+  return () => observer.disconnect();
+}
+
 export const boardPageOf = (editor: Editor) => editor.getCurrentPageId().slice("page:".length);
 
 const query = new URLSearchParams(location.search);
@@ -429,7 +440,7 @@ export function App() {
     let stopped = false;
     if (READ_ONLY) editor.updateInstanceState({ isReadonly: true });
     alignWhileDragging(editor);
-    const stops = [settleZoomVariable(editor), keepCardsInSync(editor), listen(editor), releaseActiveCard(), wheelAlwaysMovesBoard(editor), ...(READ_ONLY ? [] : [takeContent(editor)])];
+    const stops = [settleZoomVariable(editor), keepCardsInSync(editor), listen(editor), releaseActiveCard(), wheelAlwaysMovesBoard(editor), stripTldrawTitles(editor), ...(READ_ONLY ? [] : [takeContent(editor)])];
     void loadBoard().then((loaded) => {
       if (stopped) return;
       mirror(editor, loaded);

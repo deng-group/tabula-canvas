@@ -260,11 +260,7 @@ export function Panel({ editor }: { editor: Editor }) {
         <header className="panel-head">
           <span className="rail-board">{tab === "comments" ? "Comments" : "Board"}</span>
         </header>
-        <div className="panel-body">
-          <div className="panel-tab" key={tab}>
-            {tab === "comments" ? <CommentsTab editor={editor} /> : <BoardTab editor={editor} onOpen={() => setTab("comments")} />}
-          </div>
-        </div>
+        <div className="panel-body">{tab === "comments" ? <CommentsTab editor={editor} /> : <BoardTab editor={editor} onOpen={() => setTab("comments")} />}</div>
         <nav className="panel-tabs" role="tablist">
           <button role="tab" aria-selected={tab === "comments"} className="pill" onClick={() => setTab("comments")}>
             <MessageSquare size={14} strokeWidth={1.75} />

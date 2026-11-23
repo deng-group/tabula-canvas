@@ -86,9 +86,7 @@ What moves and what fades:
   `transform` and `visibility` at once. Tabula's panels keep a slide so the canvas never jumps: `transform` and
   `visibility` over `--dur` with `--ease` — the panel's own ease and the section-opening duration, both taken from
   cavitas. Nothing is laid out again; the tldraw canvas and its camera stay put.
-- **Tab switch.** Cavitas swaps the panel body per keypress under `@keyframes tab-in` (styles.css lines 2261–2271):
-  `opacity 0 → 1` and `translate3d(0, 5px, 0) → none`, over `--dur` with `--ease`. Tabula applies the same keyframe to
-  the Comments/Board body.
+- **Tab switch.** Cavitas swaps the panel body per keypress, without animating it — `Panel.tsx` says "Nothing is animated: the panel appears and disappears with the keypress". Its `@keyframes tab-in` (opacity 0 → 1 and `translate3d(0, 5px, 0) → none`, `--dur` with `--ease`) is spent on small appearing surfaces (the `Notice`, the save dialog, an export row), never on the tab body. Tabula does the same: the Comments/Board body swaps at once.
 - **Rows appearing / a control on hover.** A control held back until its row is hovered or focused is transparent, not
   removed, and fades in over `--dur-fast` with `--ease` (`settings-rows.css` `.setting-pin`; `controls-on-hover.md`).
   The row reserves the column, so nothing moves under the pointer.

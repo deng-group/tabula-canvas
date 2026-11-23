@@ -252,8 +252,8 @@ try {
   check("the comments panel opens with cavitas's duration and ease", (panelMotion.panel?.duration ?? "").includes("0.2s") && (panelMotion.panel?.timing ?? "").includes("cubic-bezier(0.16, 1, 0.3, 1)"), JSON.stringify(panelMotion.panel));
 
   // No native grey tooltips anywhere: nothing carries a DOM title attribute.
-  const titled = await page.evaluate(() => document.querySelectorAll("[title]").length);
-  check("no element has a title attribute", titled === 0, `${titled} titled`);
+  const titled = await page.evaluate(() => [...document.querySelectorAll("[title]")].map((el) => el.outerHTML.slice(0, 160)));
+  check("no element has a title attribute", titled.length === 0, titled.join(" | "));
 
   // Copy page link puts <token>/<page> on the clipboard.
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -301,6 +301,7 @@ try {
   check("tabula watch prints the user's comment", watched.includes("is this right?"));
 
   await page.getByRole("tab", { name: "Board" }).click();
+  await page.waitForTimeout(400);
   const task = (await page.locator(".task").first().boundingBox())!;
   const held = (await page.locator("section.column[aria-label='Held']").boundingBox())!;
   await page.mouse.move(task.x + 30, task.y + 15);
