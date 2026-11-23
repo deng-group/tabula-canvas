@@ -140,21 +140,16 @@ export function Rail({ editor }: { editor: Editor }) {
   const page = loaded?.pages.find((p) => p.id === currentPage);
   return (
     <>
-      {!open ? (
-        <button className="rail-toggle shut pane" aria-label="Show pages" aria-expanded={open} onClick={toggle}>
-          <PanelLeft size={16} strokeWidth={1.75} />
-        </button>
-      ) : null}
+      <button className={open ? "rail-toggle" : "rail-toggle shut"} aria-label={open ? "Hide pages" : "Show pages"} aria-expanded={open} onClick={toggle}>
+        <PanelLeft size={16} strokeWidth={1.75} />
+      </button>
       <aside className="rail pane" style={{ width, transform: open ? "none" : `translateX(calc(-100% - 24px))`, visibility: open ? "visible" : "hidden" }} aria-label="Pages">
         <header className="rail-head">
           <button className="icon-button rail-home" aria-label="Back to the workspace home" onClick={() => location.assign("/")}>
             <House size={16} strokeWidth={1.75} />
           </button>
-          <span className="panel-title">{loaded?.title}</span>
-          <button className="icon-button" aria-label="Hide pages" aria-expanded={open} onClick={toggle}>
-            <PanelLeft size={16} strokeWidth={1.75} />
-          </button>
         </header>
+        <h1 className="rail-title">{loaded?.title}</h1>
         <div className="rail-section">
           <div className="rail-label">Pages</div>
           {loaded?.pages.map((p) => (

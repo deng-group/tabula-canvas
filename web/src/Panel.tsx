@@ -12,11 +12,11 @@
 import { closestCorners, DndContext, DragOverlay, PointerSensor, useDroppable, useSensor, useSensors, type DragEndEvent, type DragStartEvent } from "@dnd-kit/core";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Check, ChevronRight, KanbanSquare, MessageSquare, PanelRight } from "lucide-react";
+import { Check, ChevronRight, KanbanSquare, Link2, MessageSquare, PanelRight } from "lucide-react";
 import { CommentInput } from "./CommentInput";
 import { useEffect, useRef, useState } from "react";
 import { useValue, type Editor } from "tldraw";
-import { addComment, BASE, board, comments, moveComment, openComment, rankOf, READ_ONLY, replyComment, resolveComment, type BoardComment, type CommentStatus } from "./model";
+import { addComment, BASE, board, comments, moveComment, openComment, rankOf, READ_ONLY, replyComment, resolveComment, say, TOKEN, copyText, type BoardComment, type CommentStatus } from "./model";
 
 const OPEN_KEY = "tabula.panel";
 const WIDTH_KEY = "tabula.panel.width";
@@ -245,6 +245,7 @@ export function Panel({ editor }: { editor: Editor }) {
   const [open, setOpen] = useState(() => stored(OPEN_KEY) === "open");
   const [width, setWidth] = useState(() => Math.min(MAX_W, Math.max(MIN_W, Number(stored(WIDTH_KEY)) || 340)));
   const [tab, setTab] = useState<"comments" | "board">("comments");
+  const page = useValue("page", () => editor.getCurrentPageId().slice("page:".length), [editor]);
   const dragging = useRef(false);
   useEffect(() => {
     document.documentElement.style.setProperty("--panel-w", `${open ? width : 0}px`);
@@ -258,11 +259,9 @@ export function Panel({ editor }: { editor: Editor }) {
   };
   return (
     <>
-      {!open ? (
-        <button className="panel-toggle shut pane" aria-label="Show comments" aria-expanded={open} onClick={toggle}>
-          <PanelRight size={16} strokeWidth={1.75} />
-        </button>
-      ) : null}
+      <button className={open ? "panel-toggle" : "panel-toggle shut"} aria-label={open ? "Hide comments" : "Show comments"} aria-expanded={open} onClick={toggle}>
+        <PanelRight size={16} strokeWidth={1.75} />
+      </button>
       <aside className="side-panel pane" style={{ width, transform: open ? "none" : "translateX(calc(100% + 24px))", visibility: open ? "visible" : "hidden" }} aria-label="Comments">
         <header className="panel-head">
           <nav className="panel-tabs" role="tablist" aria-label="Comments view">
@@ -275,8 +274,16 @@ export function Panel({ editor }: { editor: Editor }) {
               Board
             </button>
           </nav>
-          <button className="icon-button" aria-label="Hide comments" aria-expanded={open} onClick={toggle}>
-            <PanelRight size={16} strokeWidth={1.75} />
+          <button
+            className="icon-button panel-copy"
+            aria-label="Copy page link"
+            data-tip="Copy page link"
+            onClick={() => {
+              void copyText(`${TOKEN}/${page}`);
+              say(`Copied ${TOKEN}/${page}`);
+            }}
+          >
+            <Link2 size={16} strokeWidth={1.75} />
           </button>
         </header>
         <div className="panel-body">{tab === "comments" ? <CommentsTab editor={editor} /> : <BoardTab editor={editor} onOpen={() => setTab("comments")} />}</div>
