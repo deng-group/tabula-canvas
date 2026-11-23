@@ -50,10 +50,10 @@ Every cavitas viewer on a board follows three defaults (user, 2026-11-24):
 
 - **It carries the energy of every frame in its properties.** Pass `properties={"energy": [...]}` (one value per frame, eV) unless the frames already carry it (an ASE calculator, `info["energy"]`, a pymatgen `Vasprun`); a viewer whose Properties panel says "These frames carry no energy" is not done.
 - **The settings panel starts closed:** `panel_open=False`.
-- **No buttons over the picture:** `show_chrome=False`.
+- **Buttons hidden until the pointer is over the viewer:** `chrome_on_hover=True` (keep `show_chrome` on). The buttons fade in on hover and out when the pointer leaves, so play, frame steps and the panel toggle stay reachable; `show_chrome=False` removes them for good and is not used.
 
 ```python
-view = cavitas.View(trajectory, properties={"energy": energies}, panel_open=False, show_chrome=False, camera_view="x", camera_projection="orthographic", height=560)
+view = cavitas.View(trajectory, properties={"energy": energies}, panel_open=False, chrome_on_hover=True, camera_view="x", camera_projection="orthographic", height=560)
 ```
 
 ## The paper look
