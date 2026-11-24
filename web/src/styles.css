@@ -300,6 +300,9 @@ button { font: inherit; color: inherit; }
 .card-running ~ .card-link, .card-failed ~ .card-link { margin-left: 0; }
 .card-link:hover { background: var(--whisper); color: var(--ink); }
 .card-link.floating { position: absolute; top: 4px; right: 4px; }
+.poster-host { position: relative; width: 100%; height: 100%; }
+.card-poster { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; display: block; pointer-events: none; user-select: none; background: var(--paper); }
+.card-poster.covered { opacity: 0; transition: opacity 120ms var(--ease); }
 .card-frame.incoming { position: absolute; inset: 0; visibility: hidden; }
 .frame-shield { position: absolute; inset: 0; cursor: pointer; }
 .landed { animation: landed 1.2s var(--ease); }
@@ -416,7 +419,8 @@ button { font: inherit; color: inherit; }
 .rail-row-wrap { position: relative; display: flex; align-items: center; border-radius: 8px; touch-action: none; }
 .rail-row-wrap.lifted { z-index: 2; background: var(--raised); box-shadow: var(--glass-lift); cursor: grabbing; }
 .rail-row-wrap.lifted .rail-row { cursor: grabbing; color: var(--ink); }
-.rail-row-wrap .rail-row { padding-right: 90px; }
+.rail-row-wrap .rail-row { padding-right: 10px; }
+.rail-row-wrap:hover .rail-row, .rail-row-wrap:has(.icon-button:focus-visible) .rail-row, .rail-row-wrap:has(.confirm) .rail-row { padding-right: 90px; }
 .rail-row-edit { position: absolute; right: 60px; opacity: 0; color: var(--ink-faint); }
 .rail-row-wrap:hover .rail-row-edit, .rail-row-edit:focus-visible { opacity: 1; }
 .rail-row-edit:hover { color: var(--ink); background: var(--whisper); }

@@ -16,7 +16,8 @@ import { citationsIn, fillValues, footprint, groupOf, LINK_TARGETS, parseLink, R
 import { queueOrder, USER } from "../core/comments.js";
 import type { Citations } from "./citations.js";
 import { CommentStore } from "./comments.js";
-import { Events, Routes, sendFile, text, type Body } from "./http.js";
+import { Posters } from "./posters.js";
+import { Events, notFound, Routes, sendFile, text, type Body } from "./http.js";
 import { Runner, type CardState } from "./runner.js";
 import { BoardStore, writeAtomic } from "./store.js";
 
@@ -77,6 +78,7 @@ export class BoardApp {
   readonly runner: Runner;
   readonly comments: CommentStore;
   readonly token: string;
+  private readonly posters: Posters;
   private events = new Events();
   private routes = new Routes();
   private followed = new Map<string, number>();
@@ -91,10 +93,12 @@ export class BoardApp {
   ) {
     this.store = new BoardStore(root);
     this.token = this.store.ensureToken();
-    this.runner = new Runner(this.store, this.store.board.python ?? process.env.TABULA_PYTHON ?? "python3", (page, card, state) =>
-      this.emit({ type: "card-state", page, card, state: this.publicState(state) }),
-    );
+    this.runner = new Runner(this.store, this.store.board.python ?? process.env.TABULA_PYTHON ?? "python3", (page, card, state) => {
+      this.emit({ type: "card-state", page, card, state: this.publicState(state) });
+      if (!state.running && state.output && "html" in state.output) this.posters.refresh(page, card);
+    });
     this.comments = new CommentStore(this.store, () => `${origin()}/${this.token}`);
+    this.posters = new Posters(this.store, this.runner, this.comments, () => `${origin()}/${this.token}`);
     this.defineRoutes();
     for (const pageId of this.store.board.pages) for (const card of this.store.cardsOf(pageId)) this.runner.refresh(card);
     this.follow();
@@ -151,7 +155,11 @@ export class BoardApp {
       this.followed.set(file, 1);
       watchFile(file, { interval: 1500, persistent: false }, () => {
         for (const pageId of this.store.board.pages)
-          for (const card of this.store.cardsOf(pageId)) if (this.fileOf(card) === file) this.emit({ type: "card", page: pageId, card: this.cardView(card), from: null });
+          for (const card of this.store.cardsOf(pageId))
+            if (this.fileOf(card) === file) {
+              this.emit({ type: "card", page: pageId, card: this.cardView(card), from: null });
+              if (card.embed) this.posters.refresh(pageId, card.id);
+            }
       });
     }
   }
@@ -1023,6 +1031,17 @@ export class BoardApp {
       return (sendFile(res, dirname(file), basename(file)), true);
     }
     if (path.startsWith("/api/")) return this.routes.answer(req, res, path);
+    const poster = /^\/posters\/([^/]+)\/([^/]+)\.png$/.exec(path);
+    if (poster) {
+      let file: string | null = null;
+      try {
+        file = await this.posters.ensure(poster[1]!, poster[2]!);
+      } catch {
+        file = null;
+      }
+      if (!file) return (notFound(res, path, req.method), true);
+      return (sendFile(res, dirname(file), basename(file)), true);
+    }
     if (path.startsWith("/cache/")) return (sendFile(res, join(this.store.root, ".tabula", "cache"), path.slice("/cache/".length)), true);
     if (path.startsWith("/comments/")) return (sendFile(res, this.comments.dir(), path.slice("/comments/".length)), true);
     const embed = /^\/embed\/([^/]+)\/([^/]+)\/(.*)$/.exec(path);

@@ -4,7 +4,7 @@
  */
 import { spawn, spawnSync } from "node:child_process";
 import { get } from "node:http";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -784,6 +784,112 @@ try {
   spawnSync(TABULA, ["stop", wsRoot], { encoding: "utf8" });
   rmSync(wsDir, { recursive: true, force: true });
 
+
+  {
+  // Posters: 42 WebGL iframe cards on one page. The poster paints blue and the live frame red (it sees "run=" in its address), so a screenshot says which of the two it shows.
+  const glHtml = "<body style=\"margin:0\"><canvas id=\"c\" width=\"300\" height=\"160\" style=\"width:100%;height:100%;display:block\"></canvas><script>\nvar live = location.search.indexOf(\"run=\") >= 0;\nvar c = document.getElementById(\"c\");\nvar gl = c.getContext(\"webgl\", {preserveDrawingBuffer: true});\nvar colour = live ? [0.86, 0.16, 0.16] : [0.16, 0.16, 0.86];\nif (gl) { gl.clearColor(colour[0], colour[1], colour[2], 1); gl.clear(gl.COLOR_BUFFER_BIT); }\nelse { var g = c.getContext(\"2d\"); g.fillStyle = live ? \"#dc2a2a\" : \"#2a2adc\"; g.fillRect(0, 0, 300, 160); }\naddEventListener(\"message\", function (e) { if (e.data && e.data.board === \"snapshot\") parent.postMessage({board: \"snapshot\", png: c.toDataURL()}, \"*\"); });\n</script></body>";
+  const glScript = (extra: string) => `import json, os, sys\nr = json.load(sys.stdin)\nopen(os.path.join(r["out_dir"], "gl.html"), "w").write(${JSON.stringify(glHtml + extra)})\nprint(json.dumps({"html": "gl.html"}))\n`;
+  writeFileSync(join(dir, "gl.py"), glScript(""));
+  writeFileSync(join(dir, "gl2.py"), glScript("<!-- changed -->"));
+  tabula("page", "add", "gl", "--title", "GL");
+  for (let i = 0; i < 42; i++) tabula("card", "add", `gl-${i}`, "--page", "gl", "--script", join(dir, "gl.py"), "--x", String((i % 7) * 340), "--y", String(Math.floor(i / 7) * 260), "--w", "300", "--h", "200", "--fixed");
+  const posterFiles = () => {
+    const cache = join(board, ".tabula", "cache");
+    const found: string[] = [];
+    for (const name of existsSync(cache) ? readdirSync(cache) : []) for (const file of readdirSync(join(cache, name))) if (file === "poster-298x171.png") found.push(join(cache, name, file));
+    return found;
+  };
+  check("the server renders a poster for each of 42 WebGL cards", await until(() => posterFiles().length >= 42, 120_000), `${posterFiles().length} posters`);
+  const pngMagic = async (url: string) => {
+    const res = await fetch(url);
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    return res.status === 200 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 ? bytes.length : 0;
+  };
+  check("a poster is served as a PNG", (await pngMagic(`${base}/posters/gl/gl-5.png`)) > 100);
+  const pixelOf = async (file: string, x: number, y: number) => {
+    const probe = await browser.newPage();
+    const data = `data:image/png;base64,${readFileSync(file).toString("base64")}`;
+    const rgb = await probe.evaluate(async ({ data, x, y }) => {
+      const image = new Image();
+      image.src = data;
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+      const context = canvas.getContext("2d")!;
+      context.drawImage(image, 0, 0);
+      return [...context.getImageData(x, y, 1, 1).data.slice(0, 3)];
+    }, { data, x, y });
+    await probe.close();
+    return rgb;
+  };
+  const redder = (rgb: number[]) => rgb[0]! > 150 && rgb[2]! < 100;
+  const bluer = (rgb: number[]) => rgb[2]! > 150 && rgb[0]! < 100;
+  writeFileSync(join(dir, "gl-embed.html"), glHtml);
+  tabula("card", "add", "gl-embed", "--page", "gl", "--html", join(dir, "gl-embed.html"), "--x", "0", "--y", "1600", "--w", "300", "--h", "200", "--fixed");
+  check("a static HTML card gets a poster too", (await pngMagic(`${base}/posters/gl/gl-embed.png`)) > 100 && existsSync(join(board, ".tabula", "posters")));
+  const posterOne = join(dir, "poster-gl-5.png");
+  writeFileSync(posterOne, new Uint8Array(await (await fetch(`${base}/posters/gl/gl-5.png`)).arrayBuffer()));
+  check("the poster is a picture of the card's own HTML", bluer(await pixelOf(posterOne, 40, 40)), JSON.stringify(await pixelOf(posterOne, 40, 40)));
+
+  const glp = await browser.newPage({ viewport: { width: 1400, height: 800 } });
+  glp.on("pageerror", (error) => errors.push(String(error)));
+  const glCamera = (x: number, y: number) => glp.evaluate(({ x, y }) => (window as unknown as { __TABULA_EDITOR__: { setCamera(c: { x: number; y: number; z: number }, o: object): void } }).__TABULA_EDITOR__.setCamera({ x, y, z: 1 }, { immediate: true }), { x, y });
+  await glp.goto(`${base}/?page=gl`);
+  await glp.locator("[data-card=gl-0]").waitFor({ timeout: 30_000 });
+  await glCamera(300, 100);
+  await glp.waitForTimeout(1200);
+  const frames = () => glp.locator("[data-card^=gl-] iframe").count();
+  const loadedPosters = () => glp.evaluate(() => [...document.querySelectorAll<HTMLImageElement>(".card-poster")].filter((img) => img.complete && img.naturalWidth > 0).length);
+  check("cards on screen show posters and mount no frame while untouched", (await frames()) === 0 && (await loadedPosters()) >= 12, `${await frames()} frames, ${await loadedPosters()} posters`);
+  check("a card far outside the viewport mounts neither frame nor poster", (await glp.locator("[data-card=gl-41] .card-poster, [data-card=gl-41] iframe").count()) === 0);
+  const sizeBefore = (await glp.locator("[data-card=gl-0] .card-body").boundingBox())!;
+  const at = (await glp.locator("[data-card=gl-0] .card-body").boundingBox())!;
+  await glp.mouse.move(at.x + 60, at.y + 60);
+  await glp.locator("[data-card=gl-0] iframe").waitFor({ timeout: 5_000 });
+  await glp.waitForTimeout(300);
+  const sizeLive = (await glp.locator("[data-card=gl-0] .card-body").boundingBox())!;
+  check("hovering a card mounts its live frame, and only that one", (await frames()) === 1);
+  check("the poster and the live frame are the same size in the same place", JSON.stringify(sizeBefore) === JSON.stringify(sizeLive) && !!(await glp.locator("[data-card=gl-0] iframe").boundingBox()) && Math.abs((await glp.locator("[data-card=gl-0] iframe").boundingBox())!.width - sizeLive.width) < 1, JSON.stringify([sizeBefore, sizeLive]));
+  await glp.mouse.move(620, 330);
+  await glp.waitForFunction(() => document.querySelectorAll("[data-card^=gl-] iframe").length === 0, null, { timeout: 6_000 });
+  check("after the pointer leaves and a short idle time the card returns to its poster", (await glp.locator("[data-card=gl-0] .card-poster").count()) === 1);
+  const kept = (await glp.locator("[data-card=gl-0] .card-poster").getAttribute("src")) ?? "";
+  check("the frame's own snapshot becomes the poster until the output changes", kept.startsWith("data:image/png"), kept.slice(0, 30));
+  await glp.mouse.move(at.x + 60, at.y + 60);
+  await glp.locator("[data-card=gl-0] iframe").waitFor({ timeout: 5_000 });
+  await glp.mouse.click(at.x + 60, at.y + 60);
+  await glp.waitForTimeout(2500);
+  check("a card clicked into keeps its live frame", (await glp.locator("[data-card=gl-0] iframe").count()) === 1 && (await glp.locator("[data-card=gl-0].active").count()) === 1);
+  await glp.keyboard.press("Escape");
+  await glp.mouse.move(620, 330);
+  await glp.waitForFunction(() => document.querySelectorAll("[data-card^=gl-] iframe").length === 0, null, { timeout: 6_000 });
+  await glCamera(-1500, -1000);
+  await glp.waitForTimeout(1500);
+  check("after panning, the cards now on screen show posters", (await glp.locator("[data-card=gl-41] .card-poster").count()) === 1 && (await glp.evaluate(() => { const img = document.querySelector<HTMLImageElement>("[data-card=gl-41] .card-poster"); return !!img && img.complete && img.naturalWidth > 0; })));
+  check("after panning, the cards left behind drop theirs", (await glp.locator("[data-card=gl-0] .card-poster, [data-card=gl-0] iframe").count()) === 0);
+  await glCamera(-1500, -1000);
+  await glp.getByRole("button", { name: "Fit all cards" }).click();
+  await glp.waitForTimeout(1500);
+  check("zoomed out far enough that cards are small, no frame is mounted", (await frames()) === 0 && (await loadedPosters()) >= 30, `${await frames()} frames, ${await loadedPosters()} posters`);
+  const smallBox = (await glp.locator("[data-card=gl-8] .card-body").boundingBox())!;
+  await glp.mouse.move(smallBox.x + 10, smallBox.y + 10);
+  await glp.waitForTimeout(500);
+  check("a small card stays a poster even under the pointer", (await frames()) === 0, `card ${Math.round(smallBox.width)} px wide`);
+  await glp.close();
+
+  const before = posterFiles().length;
+  tabula("card", "set", "gl-3", "--page", "gl", "--script", join(dir, "gl2.py"));
+  check("a new output makes the server render a new poster", await until(() => posterFiles().length > before, 30_000), `${before} -> ${posterFiles().length}`);
+
+  const settled = spawnSync(TABULA, ["settle", "--page", "gl", "--board", board], { encoding: "utf8", env: { ...process.env, TABULA_PYTHON: PYTHON } });
+  check("tabula settle still works on the page of 42 frames", settled.status === 0, settled.stderr.trim() || settled.stdout.trim());
+  const shotOut = JSON.parse(spawnSync(TABULA, ["shot", "--page", "gl", "--card", "gl-0", "--board", board], { encoding: "utf8", env: { ...process.env, TABULA_PYTHON: PYTHON } }).stdout) as { shot: string };
+  const shotSize = readFileSync(shotOut.shot).length;
+  const shotPixel = await pixelOf(shotOut.shot, 120, 120);
+  check("tabula shot shows the live frame, not the poster", shotSize > 1000 && redder(shotPixel), JSON.stringify(shotPixel));
+
+  }
   check("no page errors", errors.length === 0, errors.join(" | "));
 } catch (error) {
   check("the browser run finished", false, (error as Error).message.split("\n").slice(0, 6).join(" | "));

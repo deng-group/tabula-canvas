@@ -73,6 +73,16 @@ addEventListener("message", (event) => {
 });
 ```
 
+### Posters: HTML cards load only while they are used
+
+A page of many viewers would exceed the browser's limit of about 16 live WebGL contexts, so an HTML card (a script card with `{"html": ...}`, a `--html` card, an HTML embed) keeps its iframe only while it is worth one:
+
+- The iframe is mounted only when the card is on screen (plus half a viewport around it), at least 200 screen pixels wide, and being used: the pointer is over the card (after 60 ms), or it was clicked into. A card outside that range mounts no iframe and no image.
+- Otherwise a poster, a PNG of the card, stands in at the same size and place. The server renders it in headless Chromium from the card's own HTML at the size of the card's body, with the bound variables posted in as the browser does, whenever the output (or the embedded file) or the card's size changes. It is kept beside the output, `.tabula/cache/<key>/poster-<w>x<h>.png` (embeds: `.tabula/posters/`), and served at `/<token>/posters/<page>/<card>.png`; a card whose poster cannot be made (no Chromium) stays live while it is on screen.
+- After the pointer has left (1.5 s) the card returns to its poster. Just before the frame unmounts the browser posts `{"board": "snapshot"}` to it; a frame that answers `parent.postMessage({board: "snapshot", png: canvas.toDataURL()}, "*")` within 250 ms has that picture shown as the poster, so the card keeps its last view until the output changes. Without an answer the server's poster shows.
+- A card whose height has not been measured yet in this browser tab (not `fixed`) is mounted once, to measure it, and goes back to its poster after the measurement is steady.
+- `tabula settle` keeps every frame live, `tabula shot` every frame near the shot, so measuring, shots and comment screenshots show the live content. The read-only address works the same way as the editor.
+
 ## The board on disk
 
 ```
@@ -159,7 +169,7 @@ every citation of the board.
 
 ## Check
 
-`bun test/e2e.ts` and `bun test/workspace.ts` (set `TABULA_PYTHON` to any Python 3) builds a board in a temporary folder through the CLI, drives it in headless Chromium and prints one line per check: rendering, controls as cards, charts and their live reference lines with no rerun, reruns, binding, dragging, the pages panel, zoom, pinch, trackpad pan over cards and frames, the page never scrolling, a click handing a card the scroll, text blocks, Markdown and citations, content height and the cards below moving, popouts, buttons and Back, search, delete and undo, `outline`, `check`, `apply`, comments with screenshots, `watch`, reload, stop.
+`bun test/e2e.ts` and `bun test/workspace.ts` (set `TABULA_PYTHON` to any Python 3) builds a board in a temporary folder through the CLI, drives it in headless Chromium and prints one line per check: rendering, controls as cards, charts and their live reference lines with no rerun, reruns, binding, dragging, the pages panel, zoom, pinch, trackpad pan over cards and frames, the page never scrolling, a click handing a card the scroll, text blocks, Markdown and citations, content height and the cards below moving, posters of 42 WebGL cards (served, hover mounts a live frame, idle returns to the poster, regenerated on a new output, settle and shot still live), popouts, buttons and Back, search, delete and undo, `outline`, `check`, `apply`, comments with screenshots, `watch`, reload, stop.
 
 ## Design references
 

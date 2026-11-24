@@ -19,7 +19,7 @@ import { embedSource, fillValues } from "../../src/core/refs";
 import { ChartView } from "./Chart";
 import { Control } from "./Controls";
 import { MarkdownView, MathText } from "./Markdown";
-import { activeCard, addCard, searching, BASE, board, cardKey, figureNumber, cardStates, citations, fitCard, openPopouts, PREFIX, preview, READ_ONLY, reportOverflow, saveCard, values, type Card, type CardOutput, type Citation, type Preview } from "./model";
+import { activeCard, addCard, searching, BASE, board, cardKey, figureNumber, cardStates, citations, fitCard, openPopouts, PREFIX, preview, READ_ONLY, reportOverflow, saveCard, shapeIdOf, values, type Card, type CardOutput, type Citation, type Preview } from "./model";
 import { enterGroup } from "./groups";
 import { followLink } from "./navigate";
 import { pushUndo } from "./undo";
@@ -153,7 +153,7 @@ function SwapFrame({ src, sandbox, onFrame, title }: { src: string; sandbox?: st
 }
 
 /** A same-site HTML frame: the board's wheel rules, the bound variables posted in, its content height measured. */
-function HtmlFrame({ src, card, onHeight, bound, page }: { src: string; card: Card; onHeight: (h: number) => void; bound: string[]; page: string }) {
+function HtmlFrame({ src, card, onHeight, bound, page, onLoaded }: { src: string; card: Card; onHeight: (h: number) => void; bound: string[]; page: string; onLoaded?: () => void }) {
   const key = cardKey(card.page, card.id);
   const frame = useRef<HTMLIFrameElement | null>(null);
   const cleanup = useRef<(() => void) | null>(null);
@@ -180,6 +180,7 @@ function HtmlFrame({ src, card, onHeight, bound, page }: { src: string; card: Ca
         cleanup.current?.();
         cleanup.current = controlFrame(element, key);
         post();
+        onLoaded?.();
         try {
           const doc = element.contentDocument!;
           const measure = () => onHeight(Math.ceil(doc.documentElement.getBoundingClientRect().height));
@@ -197,6 +198,135 @@ function HtmlFrame({ src, card, onHeight, bound, page }: { src: string; card: Ca
         }
       }}
     />
+  );
+}
+
+const NEAR_VIEWPORTS = 0.5;
+const SMALL_ON_SCREEN = 200;
+const HOVER_DELAY = 60;
+const IDLE_AFTER_TOUCH = 1500;
+const IDLE_AFTER_MEASURE = 400;
+const MEASURE_STEADY = 600;
+const SNAPSHOT_WAIT = 250;
+
+/** Frames whose height has been measured in this page, by card and address, so an untouched card is mounted for that once only. */
+const measured = new Set<string>();
+/** The picture a frame answered to {board: "snapshot"} just before it unmounted, shown until the card's output changes. */
+const snapshots = new Map<string, { src: string; png: string }>();
+
+function askSnapshot(frame: HTMLIFrameElement | null): Promise<string | null> {
+  const win = frame?.contentWindow;
+  if (!win) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const finish = (png: string | null) => {
+      removeEventListener("message", onMessage);
+      clearTimeout(timer);
+      resolve(png);
+    };
+    const onMessage = (event: MessageEvent) => {
+      const data = event.data as { board?: string; png?: unknown } | null;
+      if (event.source === win && data?.board === "snapshot" && typeof data.png === "string") finish(data.png);
+    };
+    const timer = setTimeout(() => finish(null), SNAPSHOT_WAIT);
+    addEventListener("message", onMessage);
+    win.postMessage({ board: "snapshot" }, "*");
+  });
+}
+
+/**
+ * An HTML card's frame, live only while it is worth a WebGL context and a page's worth of memory: on screen (plus half
+ * a viewport around it), big enough on screen to be read, and touched (the pointer over the card, or clicked into). The
+ * rest of the time the server's poster PNG of the card stands in at the same size and place. A settling
+ * browser keeps every frame live, a shot every frame near its region.
+ */
+function PosterFrame({ src, card, onHeight }: { src: string; card: Card; onHeight: (h: number) => void }) {
+  const editor = useEditor();
+  const key = cardKey(card.page, card.id);
+  const host = useRef<HTMLDivElement>(null);
+  const touched = useRef(false);
+  const steady = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(steady.current), []);
+  const [, bump] = useState(0);
+  const [hovering, setHovering] = useState(false);
+  const [mounted, setMounted] = useState(SETTLE);
+  const [loaded, setLoaded] = useState(false);
+  const [broken, setBroken] = useState(false);
+  const active = useValue("active", () => activeCard.get() === key, [key]);
+  const near = useValue(
+    "near the viewport",
+    () => {
+      const bounds = editor.getShapePageBounds(shapeIdOf(card.page, card.id));
+      const view = editor.getViewportPageBounds();
+      if (!bounds) return true;
+      const gx = view.w * NEAR_VIEWPORTS;
+      const gy = view.h * NEAR_VIEWPORTS;
+      return bounds.maxX > view.minX - gx && bounds.minX < view.maxX + gx && bounds.maxY > view.minY - gy && bounds.minY < view.maxY + gy;
+    },
+    [card.page, card.id],
+  );
+  const small = useValue("small on screen", () => card.w * editor.getZoomLevel() < SMALL_ON_SCREEN, [card.w]);
+  useEffect(() => {
+    const element = host.current?.closest(".card") ?? host.current;
+    if (!element) return;
+    const enter = () => setHovering(true);
+    const leave = () => setHovering(false);
+    element.addEventListener("pointerenter", enter);
+    element.addEventListener("pointerleave", leave);
+    return () => {
+      element.removeEventListener("pointerenter", enter);
+      element.removeEventListener("pointerleave", leave);
+    };
+  }, []);
+  const interacting = hovering || active;
+  if (interacting) touched.current = true;
+  const unmeasured = measuring && !card.fixed && !measured.has(`${key}|${src}`);
+  const forcedLive = SHOT || SETTLE;
+  const wanted = SETTLE || (near && (forcedLive || broken || unmeasured || (!small && interacting)));
+  useEffect(() => {
+    if (wanted) {
+      const timer = setTimeout(() => setMounted(true), forcedLive || active || unmeasured || broken ? 0 : HOVER_DELAY);
+      return () => clearTimeout(timer);
+    }
+    if (!mounted) return;
+    const leaving = !near || small;
+    const timer = setTimeout(
+      () => {
+        const frame = host.current?.querySelector<HTMLIFrameElement>("iframe.card-frame:not(.incoming)") ?? null;
+        void askSnapshot(frame).then((png) => {
+          if (png) snapshots.set(key, { src, png });
+          touched.current = false;
+          setLoaded(false);
+          setMounted(false);
+        });
+      },
+      leaving ? 0 : touched.current ? IDLE_AFTER_TOUCH : IDLE_AFTER_MEASURE,
+    );
+    return () => clearTimeout(timer);
+  }, [wanted, mounted, near, small, active, unmeasured, broken]);
+  const kept = snapshots.get(key);
+  const picture = kept?.src === src ? kept.png : `${BASE}/posters/${card.page}/${card.id}.png?v=${encodeURIComponent(src)}-${card.w}x${card.h}`;
+  const showPoster = !forcedLive && !broken;
+  return (
+    <div ref={host} className="poster-host">
+      {mounted ? (
+        <HtmlFrame
+          src={src}
+          card={card}
+          onHeight={(h) => {
+            onHeight(h);
+            clearTimeout(steady.current);
+            steady.current = setTimeout(() => {
+              measured.add(`${key}|${src}`);
+              bump((n) => n + 1);
+            }, MEASURE_STEADY);
+          }}
+          bound={card.bind}
+          page={card.page}
+          onLoaded={() => setLoaded(true)}
+        />
+      ) : null}
+      {showPoster && near ? <img className={mounted && loaded ? "card-poster covered" : "card-poster"} src={picture} alt="" draggable={false} onError={() => setBroken(true)} /> : null}
+    </div>
   );
 }
 
@@ -244,7 +374,7 @@ function Body({ card, width, onHeight }: { card: Card; width: number; onHeight: 
       const name = card.embed.split("/").pop()!;
       const src = `${BASE}/embed/${card.page}/${card.id}/${encodeURIComponent(name)}?v=${card.version ?? 0}`;
       const extension = name.split(".").pop()!.toLowerCase();
-      if (extension === "html" || extension === "htm") return <HtmlFrame src={src} card={card} onHeight={onHeight} bound={card.bind} page={card.page} />;
+      if (extension === "html" || extension === "htm") return <PosterFrame src={src} card={card} onHeight={onHeight} />;
       if (["png", "jpg", "jpeg", "gif", "webp", "svg"].includes(extension))
         return <img className="card-image" src={src} draggable={false} onLoad={(e) => ratio(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)} />;
       if (["mp4", "webm"].includes(extension)) return <video className="card-image" src={src} controls onLoadedMetadata={(e) => ratio(e.currentTarget.videoWidth, e.currentTarget.videoHeight)} />;
@@ -271,7 +401,7 @@ function Body({ card, width, onHeight }: { card: Card; width: number; onHeight: 
   const base = state.base ? PREFIX + state.base : null;
   return (
     <>
-      {output && base && "html" in output ? <HtmlFrame src={`${base}${output.html}?run=${state.run ?? 0}`} card={card} onHeight={onHeight} bound={card.bind} page={card.page} /> : null}
+      {output && base && "html" in output ? <PosterFrame src={`${base}${output.html}?run=${state.run ?? 0}`} card={card} onHeight={onHeight} /> : null}
       {output && base && "image" in output ? <img className="card-image" src={`${base}${output.image}?run=${state.run ?? 0}`} draggable={false} onLoad={(e) => ratio(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)} /> : null}
       {output && "chart" in output ? <ChartView spec={output.chart} page={card.page} /> : null}
       {output && "table" in output ? <MeasuredTable output={output} onHeight={onHeight} /> : null}
