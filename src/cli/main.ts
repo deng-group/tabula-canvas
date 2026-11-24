@@ -87,6 +87,11 @@ const HELP = `tabula: a canvas of live cards driven by page variables
   tabula group add <id> <a,b,c> [--title T]    cards that select and move together, as grouped objects in a slide editor
   tabula group rm <id>                         ungroup: the group goes, its cards stay
   tabula group move <id> --x X --y Y           every member moves by the same offset, the group's top-left corner landing on X, Y
+  tabula group add <id> <a,b,c> --thread T [--after ITEM]   put the new group in thread T, after that group or card (else last)
+  tabula group move <id> --thread T [--after ITEM]          move a group to another thread, or within its thread
+  tabula card set <id> --thread T [--after ITEM]            put a card in no group into thread T (a group of one)
+  tabula thread add <id> --title T [--after THREAD | --first]   a thread: a column (a topic or subtopic) of groups, laid out top to bottom
+  tabula thread set <id> --title T | thread rm <id> | thread move <id> --after THREAD | --first
   tabula search "<words>"                      cards of every board of the workspace by their words
   tabula refs [--format bibtex|ris]            every citation on the board, as BibTeX or RIS
 
@@ -157,6 +162,9 @@ const OPTIONS = {
   "figure-numbers": { type: "boolean" },
   "no-figure-numbers": { type: "boolean" },
   last: { type: "boolean" },
+  thread: { type: "string" },
+  after: { type: "string" },
+  first: { type: "boolean" },
   format: { type: "string" },
   card: { type: "string" },
   json: { type: "boolean" },
@@ -593,7 +601,12 @@ async function main(argv: string[]): Promise<void> {
       if (fields.script === undefined && fields.embed === undefined) throw new Refused("a card needs --script <file.py> or --html <file.html>", `tabula card add ${id} --script <file.py> [--below <card> | --stack <name> | --x X --y Y] [--w W]`);
       return print(await call(board, "POST", `/api/pages/${page}/cards`, { id, ...fields }));
     }
-    if (sub === "set") return print(await call(board, "PATCH", `/api/pages/${page}/cards/${id}`, { ...cardFields(values), from: "cli" }));
+    if (sub === "set") {
+      const fields = cardFields(values);
+      if (values.thread) await call(board, "POST", `/api/pages/${page}/items/${id}/move`, { thread: values.thread, ...(values.after ? { after: values.after } : {}) });
+      if (values.thread && !Object.keys(fields).length) return print({ card: id, thread: values.thread });
+      return print(await call(board, "PATCH", `/api/pages/${page}/cards/${id}`, { ...fields, from: "cli" }));
+    }
     if (sub === "rm") return print(await call(board, "DELETE", `/api/pages/${page}/cards/${id}`));
     if (sub === "run") return print(await call(board, "POST", `/api/pages/${page}/cards/${id}/run`, {}));
     if (sub === "restore") return print(await call(board, "POST", "/api/trash/restore", { card: id, page: values.page }));
@@ -655,8 +668,9 @@ async function main(argv: string[]): Promise<void> {
   if (verb === "group") {
     const name = need(rest[0], "the group id", `tabula group ${sub ?? "add"} <id> ...`);
     const page = await pageOf(board, values);
-    if (sub === "add") return print(await call(board, "POST", `/api/pages/${page}/groups`, { id: name, cards: need(listOf(rest[1]), "the cards", `tabula group add ${name} <card,card,...>`), ...(values.title ? { title: values.title } : {}) }));
+    if (sub === "add") return print(await call(board, "POST", `/api/pages/${page}/groups`, { id: name, cards: need(listOf(rest[1]), "the cards", `tabula group add ${name} <card,card,...>`), ...(values.title ? { title: values.title } : {}), ...(values.thread ? { thread: values.thread, ...(values.after ? { after: values.after } : {}) } : {}) }));
     if (sub === "rm") return print(await call(board, "DELETE", `/api/pages/${page}/groups/${name}`));
+    if (sub === "move" && values.thread) return print(await call(board, "POST", `/api/pages/${page}/groups/${name}/move`, { thread: values.thread, ...(values.after ? { after: values.after } : {}) }));
     if (sub === "move") {
       const x = need(numberOf(values.x, "x"), "--x", `tabula group move ${name} --x X --y Y`);
       const y = need(numberOf(values.y, "y"), "--y", `tabula group move ${name} --x X --y Y`);
@@ -664,12 +678,34 @@ async function main(argv: string[]): Promise<void> {
     }
     throw new Refused(`group takes add, rm or move, not ${sub}`, "tabula group add <id> <a,b,c>");
   }
+  if (verb === "thread") {
+    const id = need(rest[0], "the thread id", `tabula thread ${sub ?? "add"} <id> ...`);
+    const page = await pageOf(board, values);
+    if (sub === "add") return print(await call(board, "POST", `/api/pages/${page}/threads`, { id, title: values.title ?? id, ...(values.first ? { after: null } : values.after ? { after: values.after } : {}) }));
+    if (sub === "set") return print(await call(board, "PATCH", `/api/pages/${page}/threads/${id}`, { title: need(values.title, "--title", `tabula thread set ${id} --title "<title>"`) }));
+    if (sub === "rm") return print(await call(board, "DELETE", `/api/pages/${page}/threads/${id}`));
+    if (sub === "move") {
+      if (!values.first && !values.after) throw new Refused("say where: --after <thread> or --first", `tabula thread move ${id} --after <thread>`);
+      return print(await call(board, "POST", `/api/pages/${page}/threads/${id}/move`, { after: values.first ? null : values.after }));
+    }
+    throw new Refused(`thread takes add, set, rm or move, not ${sub}`, 'tabula thread add <id> --title "<title>"');
+  }
   if (verb === "trash") {
     if (sub === "restore") return print(await call(board, "POST", "/api/trash/restore", { kept: need(rest[0], "the trashed name", "tabula trash  # lists them") }));
     return print(await call(board, "GET", "/api/trash"));
   }
   if (verb === "outline") {
-    process.stdout.write(((await call(board, "GET", "/api/outline")) as { outline: string }).outline);
+    const outline = ((await call(board, "GET", "/api/outline")) as { outline: string }).outline;
+    if (!values.page) return void process.stdout.write(outline);
+    const lines = outline.split("\n");
+    const shown = [lines[0]!];
+    let inPage = false;
+    for (const line of lines.slice(1)) {
+      if (!line.startsWith(" ")) inPage = line.startsWith(`page ${values.page} `);
+      if (inPage) shown.push(line);
+    }
+    if (shown.length === 1) throw new Refused(`the board has no page ${values.page}`, "tabula outline  # lists every page");
+    process.stdout.write(`${shown.join("\n")}\n`);
     return;
   }
   if (verb === "trace") {

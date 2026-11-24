@@ -58,12 +58,30 @@ export interface Group {
   title?: string;
 }
 
+export interface Thread {
+  id: string;
+  title: string;
+  groups: string[];
+}
+
+export interface ThreadBox {
+  id: string;
+  title: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export interface Page {
   id: string;
   title: string;
   variables: Record<string, Variable>;
   arrows?: Record<string, Arrow>;
   groups?: Record<string, Group>;
+  threads?: Thread[];
+  /** Where the server's thread layout puts each thread's header, and where the first thread starts. */
+  layout?: { origin: { x: number; y: number }; threads: ThreadBox[] };
   cards: Card[];
 }
 
@@ -199,11 +217,11 @@ export async function copyText(text: string): Promise<void> {
   area.remove();
 }
 
-/** A sentence an agent can act on: which tabula board and page this is, the link target that reaches it, and the commands that read it. */
+/** One short line to paste into a prompt: the `<board id>/<page id>` link target, the titles, both ids, and the command that reads the page. */
 export function pageReference(pageId: string): string {
   const current = board.get();
   const pageTitle = current?.pages.find((p) => p.id === pageId)?.title ?? pageId;
-  return `This is the tabula page "${pageTitle}" (page id ${pageId}) on the tabula board "${current?.title ?? TOKEN}" (board token ${TOKEN}). Link to it from any board of the workspace as ${TOKEN}/${pageId}. To read it, find the board's folder with \`tabula boards\` and run \`tabula outline --page ${pageId}\` there.`;
+  return `tabula page ${TOKEN}/${pageId}: "${pageTitle}" on the board "${current?.title ?? TOKEN}" (board id ${TOKEN}, page id ${pageId}). Read it: tabula outline --page ${pageId}`;
 }
 
 /** Copy the page's reference sentence and confirm it with the pill. */
@@ -266,6 +284,10 @@ export const saveGroup = (page: string, id: string, cards: string[], title?: str
   call("POST", `/api/pages/${page}/groups`, { id, cards, ...(title ? { title } : {}) }) as Promise<{ id: string; groups: Record<string, Group> }>;
 
 export const replaceGroups = (page: string, groups: Record<string, Group>) => call("PUT", `/api/pages/${page}/groups`, { groups });
+
+export const moveItem = (page: string, item: string, thread: string, index: number) => call("POST", `/api/pages/${page}/items/${item}/move`, { thread, index });
+
+export const moveThread = (page: string, thread: string, after: string | null) => call("POST", `/api/pages/${page}/threads/${thread}/move`, { after });
 
 export const addArrow = (page: string, from: string, to: string) => call("POST", `/api/pages/${page}/arrows`, { from, to });
 
@@ -366,3 +388,4 @@ export function setValue(page: string, name: string, value: number | string): vo
 export const pageIdOf = (page: string) => `page:${page}` as TLPageId;
 export const shapeIdOf = (page: string, card: string) => `shape:${page}__${card}` as TLShapeId;
 export const arrowIdOf = (page: string, arrow: string) => `shape:${page}__arrow__${arrow}` as TLShapeId;
+export const threadIdOf = (page: string, thread: string) => `shape:${page}__thread__${thread}` as TLShapeId;

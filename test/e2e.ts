@@ -272,7 +272,7 @@ try {
   await mainRow.hover();
   await mainRow.getByRole("button", { name: "Copy page reference" }).click();
   const clipped = await page.evaluate(() => navigator.clipboard.readText());
-  check("Copy page reference puts a tabula sentence with <token>/<page> on the clipboard", clipped.startsWith('This is the tabula page "Main" (page id main)') && clipped.includes(`as ${token}/main.`) && clipped.includes("tabula outline --page main"), clipped);
+  check("Copy page reference puts a short line with the board id and page id on the clipboard", clipped.startsWith(`tabula page ${token}/main: "Main"`) && clipped.includes(`board id ${token}, page id main`) && clipped.includes("tabula outline --page main") && clipped.length < 160, clipped);
 
   // The home button goes to the workspace home, and the board is reached again after.
   await page.getByRole("button", { name: "Back to the workspace home" }).click();
@@ -576,6 +576,116 @@ try {
   check("an empty page title is refused with the server's message", pageTitleOnDisk() === "Grouping" && ((await gp.locator(".problem").textContent()) ?? "").includes("cannot be empty"));
   await gp.close();
 
+  tabula("page", "add", "thr", "--title", "Threads");
+  for (const [id, x, y] of [["ta", 0, 0], ["tb", 0, 100], ["tc", 400, 0], ["td", 400, 300]] as const) tabula("text", "add", id, "--page", "thr", "--text", id, "--x", String(x), "--y", String(y), "--w", "300", "--h", "60");
+  tabula("group", "add", "g1", "ta,tb", "--page", "thr");
+  tabula("thread", "add", "t1", "--title", "One", "--page", "thr");
+  tabula("thread", "add", "t2", "--title", "Two", "--page", "thr");
+  const threadsOf = (pageId: string) => (JSON.parse(readFileSync(join(board, "pages", pageId, "page.json"), "utf8")) as { threads?: { id: string; title: string; groups: string[] }[] }).threads ?? [];
+  const order = (pageId: string) => threadsOf(pageId).map((t) => `${t.id}:${t.groups.join("+")}`).join(" ");
+  check("a thread added to a page adopts its groups and loose cards into the last thread", order("thr") === "t1:g1+tc+td t2:", order("thr"));
+  tabula("card", "set", "tc", "--thread", "t2", "--page", "thr");
+  check("a card in no group goes to a thread as a group of one", order("thr") === "t1:g1+td t2:tc", order("thr"));
+  check("threads lay out side by side: the second starts one thread width and a gap to the right", cardAt("thr", "tc").x === 348 && cardAt("thr", "tc").y === 44 && cardAt("thr", "td").x === 0 && cardAt("thr", "td").y === 228, JSON.stringify([cardAt("thr", "tc"), cardAt("thr", "td")]));
+  const tree = tabula("outline", "--page", "thr");
+  check("tabula outline shows thread, group and card", tree.includes('thread t1 "One"') && tree.includes("    group g1") && tree.includes("      ta ") && tree.includes("    td "), tree);
+  const refusedMove = spawnSync(TABULA, ["card", "set", "td", "--x", "5", "--page", "thr", "--board", board], { encoding: "utf8" });
+  check("a laid-out card's x is refused with the command that moves it", refusedMove.status === 2 && refusedMove.stderr.includes("--thread"), refusedMove.stderr.trim());
+  tabula("card", "set", "ta", "--h", "200", "--page", "thr");
+  check("a card growing inside a group pushes its group and the groups below it in its thread, and no other thread", cardAt("thr", "tb").y === 284 && cardAt("thr", "td").y === 368 && cardAt("thr", "tc").y === 44, JSON.stringify([cardAt("thr", "tb"), cardAt("thr", "td"), cardAt("thr", "tc")]));
+  tabula("card", "set", "ta", "--w", "500", "--page", "thr");
+  check("a group that widens its thread shifts the threads to the right", cardAt("thr", "tc").x === 548 && cardAt("thr", "td").x === 0, JSON.stringify([cardAt("thr", "tc"), cardAt("thr", "td")]));
+  tabula("card", "set", "ta", "--w", "300", "--h", "60", "--page", "thr");
+  tabula("thread", "move", "t2", "--first", "--page", "thr");
+  check("tabula thread move reorders the threads and the layout follows", order("thr") === "t2:tc t1:g1+td" && cardAt("thr", "tc").x === 0 && cardAt("thr", "ta").x === 348, order("thr"));
+  tabula("thread", "move", "t2", "--after", "t1", "--page", "thr");
+  tabula("thread", "set", "t2", "--title", "Second", "--page", "thr");
+  check("tabula thread set renames a thread", threadsOf("thr").find((t) => t.id === "t2")?.title === "Second");
+  const checkedThr = spawnSync(TABULA, ["check", "--board", board], { encoding: "utf8" });
+  check("tabula check reports no overlap between groups laid out by threads", !checkedThr.stdout.split("\n").some((l) => l.includes("overlap") && l.includes("thr/")), checkedThr.stdout.split("\n").filter((l) => l.includes("thr/")).join(" | "));
+
+  writeFileSync(join(dir, "threads-plan.json"), JSON.stringify({ pages: [{ id: "tplan", title: "Thread plan", cards: [{ id: "a", text: "one" }, { id: "b", text: "two", below: "a" }, { id: "c", text: "three", below: "b" }], threads: [{ id: "x", title: "X", groups: ["a", "b"] }, { id: "y", title: "Y", groups: ["c"] }] }] }));
+  tabula("apply", join(dir, "threads-plan.json"));
+  check("tabula apply makes the threads of a plan, in the plan's order", order("tplan") === "x:a+b y:c" && threadsOf("tplan")[0]?.title === "X", order("tplan"));
+  writeFileSync(join(dir, "threads-plan2.json"), JSON.stringify({ pages: [{ id: "tplan", title: "Thread plan", cards: [{ id: "a", text: "one" }, { id: "b", text: "two" }, { id: "c", text: "three" }], threads: [{ id: "z", title: "Z", groups: ["c", "a", "b"] }] }] }));
+  tabula("apply", join(dir, "threads-plan2.json"));
+  check("without --prune a plan leaves the threads it does not list", order("tplan") === "z:c+a+b x: y:", order("tplan"));
+  tabula("apply", join(dir, "threads-plan2.json"), "--prune");
+  check("--prune removes the threads the plan no longer lists", order("tplan") === "z:c+a+b", order("tplan"));
+
+  tabula("page", "add", "stk", "--title", "Stack");
+  for (const [id, y] of [["sx", 0], ["sy", 100], ["sz", 200]] as const) tabula("text", "add", id, "--page", "stk", "--text", id, "--x", "0", "--y", String(y), "--w", "300");
+  tabula("stack", "set", "col", "sx,sy,sz", "--page", "stk");
+  tabula("card", "set", "sx", "--y", "600", "--page", "stk");
+  tabula("card", "set", "sy", "--h", "120", "--page", "stk");
+  const stacked = ["sx", "sy", "sz"].map((id) => cardAt("stk", id).y);
+  check("a stack keeps its stored order when its head card is moved: members stay below it", stacked[0]! === 600 && stacked[1]! > stacked[0]! && stacked[2]! > stacked[1]!, stacked.join(" "));
+  check("the stack's order is stored in the page file", (JSON.parse(readFileSync(join(board, "pages", "stk", "page.json"), "utf8")) as { stacks: { col: { cards: string[] } } }).stacks.col.cards.join() === "sx,sy,sz");
+
+  tabula("page", "add", "far", "--title", "Far");
+  tabula("text", "add", "near", "--page", "far", "--text", "near", "--x", "0", "--y", "0", "--w", "300");
+  tabula("text", "add", "remote", "--page", "far", "--text", "one\n\ntwo\n\nthree\n\nfour\n\nfive\n\nsix", "--x", "6000", "--y", "6000", "--w", "300");
+  const settled = spawnSync(TABULA, ["settle", "--page", "far", "--board", board], { encoding: "utf8" });
+  check("tabula settle measures a card far outside the viewport", settled.status === 0 && (JSON.parse(readFileSync(join(board, "pages", "far", "cards", "remote", "card.json"), "utf8")) as { h: number }).h > 150, `h ${(JSON.parse(readFileSync(join(board, "pages", "far", "cards", "remote", "card.json"), "utf8")) as { h: number }).h} ${settled.stderr.trim()}`);
+
+  tabula("page", "add", "thd", "--title", "Drag");
+  for (const [id, x, y, text] of [["da", 0, 0, "alpha"], ["db", 0, 100, "beta"], ["dc", 400, 0, "gamma"], ["dd", 400, 300, "delta"]] as const) tabula("text", "add", id, "--page", "thd", "--text", text, "--x", String(x), "--y", String(y), "--w", "300", "--h", "60");
+  tabula("group", "add", "dg", "da,db", "--page", "thd");
+  tabula("thread", "add", "u1", "--title", "Left", "--page", "thd");
+  tabula("thread", "add", "u2", "--title", "Right", "--page", "thd");
+  tabula("card", "set", "dc", "--thread", "u2", "--page", "thd");
+  const td = await browser.newPage({ viewport: { width: 1400, height: 800 } });
+  td.on("pageerror", (error) => errors.push(String(error)));
+  await td.goto(`${base}/?page=thd`);
+  await td.locator(".text-words", { hasText: "alpha" }).waitFor({ timeout: 20_000 });
+  await td.locator(".thread-header").first().waitFor({ timeout: 20_000 });
+  await td.getByRole("button", { name: "Fit all cards" }).click();
+  await td.waitForTimeout(500);
+  const editorOf = <T,>(fn: string, ...args: unknown[]) => td.evaluate(({ fn, args }) => ((window as unknown as { __TABULA_EDITOR__: Record<string, (...a: unknown[]) => unknown> }).__TABULA_EDITOR__[fn] as (...a: unknown[]) => unknown)(...args), { fn, args }) as Promise<T>;
+  const shapeY = (card: string) => td.evaluate((id) => (window as unknown as { __TABULA_EDITOR__: { getShape(id: string): { y: number } } }).__TABULA_EDITOR__.getShape(id).y, `shape:thd__${card}`);
+  check("a thread's header is drawn above its column", (await td.locator(".thread-header").count()) === 2 && ((await td.locator(".thread-header").first().textContent()) ?? "").includes("Left"));
+  const alpha = (await td.locator(".text-words", { hasText: "alpha" }).boundingBox())!;
+  await td.mouse.click(alpha.x + 30, alpha.y + 12);
+  await td.waitForTimeout(600);
+  const deltaBefore = await shapeY("dd");
+  const target = await editorOf<{ x: number; y: number }>("pageToScreen", { x: 348 + 100, y: 44 + 60 + 40 });
+  await td.mouse.move(alpha.x + 30, alpha.y + 12);
+  await td.mouse.down();
+  await td.mouse.move(target.x, target.y, { steps: 12 });
+  await td.waitForTimeout(900);
+  const deltaDuring = await shapeY("dd");
+  check("while a group is dragged out of a thread, the groups below it slide up", deltaDuring < deltaBefore - 50, `${deltaBefore} -> ${deltaDuring}`);
+  await td.mouse.up();
+  check("dropping a group in another thread saves the new place", await until(() => order("thd") === "u1:dd u2:dc+dg"), order("thd"));
+  await td.waitForTimeout(500);
+  check("after the drop the cards stand where the layout puts them", cardAt("thd", "dd").y === 44 && cardAt("thd", "da").x === 348, JSON.stringify([cardAt("thd", "dd"), cardAt("thd", "da")]));
+  await td.keyboard.press("Alt+ArrowLeft");
+  check("Alt+Left moves the selected group to the previous thread", await until(() => order("thd") === "u1:dd+dg u2:dc"), order("thd"));
+  await td.waitForTimeout(600);
+  await td.keyboard.press("Alt+ArrowUp");
+  check("Alt+Up moves it up within its thread", await until(() => order("thd") === "u1:dg+dd u2:dc"), order("thd"));
+  await td.waitForTimeout(600);
+  await td.keyboard.press("Alt+ArrowRight");
+  check("Alt+Right moves it to the next thread", await until(() => order("thd") === "u1:dd u2:dg+dc"), order("thd"));
+  await td.waitForTimeout(600);
+  await td.keyboard.press("Alt+ArrowDown");
+  check("Alt+Down moves it down within its thread", await until(() => order("thd") === "u1:dd u2:dc+dg"), order("thd"));
+  await td.keyboard.press("Control+z");
+  check("undo of a move puts the group back where it was", await until(() => order("thd") === "u1:dd u2:dg+dc"), order("thd"));
+  await td.waitForTimeout(300);
+  await td.keyboard.press("Escape");
+  const rightHeader = (await td.locator(".thread-header", { hasText: "Right" }).boundingBox())!;
+  const leftHeader = (await td.locator(".thread-header", { hasText: "Left" }).boundingBox())!;
+  await td.mouse.click(rightHeader.x + 20, rightHeader.y + 10);
+  await td.waitForTimeout(600);
+  await td.mouse.move(rightHeader.x + 20, rightHeader.y + 10);
+  await td.mouse.down();
+  await td.mouse.move(leftHeader.x - 10, leftHeader.y + 10, { steps: 12 });
+  await td.waitForTimeout(500);
+  await td.mouse.up();
+  check("dragging a thread header past another reorders the threads", await until(() => order("thd") === "u2:dg+dc u1:dd"), order("thd"));
+  await td.close();
+
   await page.reload();
   await page.locator("[data-card=table] .card-table td").first().waitFor({ timeout: 20_000 });
   check("after a reload the value and outputs are the server's", (await page.locator("[data-card=table] .card-table td").first().textContent()) === "7");
@@ -652,10 +762,12 @@ try {
   await sorter.waitForFunction(() => document.querySelectorAll(".rail-row-wrap")[2]?.textContent === "One", null, { timeout: 5_000 });
   const savedOrder = (JSON.parse(readFileSync(join(alphaDir, "board.json"), "utf8")) as { pages: string[] }).pages;
   check("dropping a page row saves the new page order", savedOrder.join(",") === "two,three,one", savedOrder.join(","));
+  await sorter.waitForTimeout(600);
   const copyShut = await sorter.locator(".panel-copy").boundingBox();
   await sorter.locator(".panel-toggle").click();
   await sorter.waitForTimeout(300);
   const copyOpen = await sorter.locator(".panel-copy").boundingBox();
+  check("the right panel opens from its toggle", (await sorter.locator(".panel-toggle").getAttribute("aria-expanded")) === "true" && (await sorter.locator(".panel-lock").count()) === 1, `expanded ${await sorter.locator(".panel-toggle").getAttribute("aria-expanded")}, locks ${await sorter.locator(".panel-lock").count()}, stored ${await sorter.evaluate(() => localStorage.getItem("tabula.panel"))}`);
   await sorter.getByRole("button", { name: "Read only" }).click();
   await sorter.waitForTimeout(300);
   const lockedState = await sorter.evaluate(() => ({ toolbar: document.querySelectorAll(".toolbar").length, readonly: (window as unknown as { __TABULA_EDITOR__: { getInstanceState(): { isReadonly: boolean } } }).__TABULA_EDITOR__.getInstanceState().isReadonly, newPage: [...document.querySelectorAll(".rail-row")].some((row) => row.textContent === "New page") }));
@@ -671,7 +783,7 @@ try {
 
   check("no page errors", errors.length === 0, errors.join(" | "));
 } catch (error) {
-  check("the browser run finished", false, (error as Error).message.split("\n")[0]);
+  check("the browser run finished", false, (error as Error).message.split("\n").slice(0, 6).join(" | "));
 } finally {
   await browser.close();
   watcher.kill();

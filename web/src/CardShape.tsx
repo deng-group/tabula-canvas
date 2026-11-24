@@ -41,6 +41,9 @@ const SHOT = new URLSearchParams(location.search).has("shot");
 const SETTLE = new URLSearchParams(location.search).has("settle");
 const measuring = !READ_ONLY && (!SHOT || SETTLE);
 
+/** While the server measures every card headless (`tabula settle`), nothing is culled, so a card far off the screen is measured too. */
+export const SETTLING = SETTLE;
+
 const findCard = (page: string, id: string): Card | undefined => board.get()?.pages.find((p) => p.id === page)?.cards.find((c) => c.id === id);
 
 /** Send the height the card's content needs; the server keeps the page tidy around it. A fixed card only reports what it cuts off. */
@@ -597,6 +600,10 @@ export class CardShapeUtil extends BaseBoxShapeUtil<CardShape> {
 
   override onDoubleClick(shape: CardShape) {
     if (enterGroup(this.editor, shape)) return { id: shape.id, type: CARD as typeof CARD };
+  }
+
+  override canCull() {
+    return !SETTLING;
   }
 
   override canBind() {

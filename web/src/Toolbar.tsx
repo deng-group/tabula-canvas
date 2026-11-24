@@ -8,6 +8,7 @@
 import { ArrowRight, ChevronLeft, ChevronRight, Columns3, Eye, Group, Hand, Link2, Maximize, MessageSquare, Minus, MousePointer2, Plus, Rows3, Search, Trash2, Type, Ungroup, type LucideIcon } from "lucide-react";
 import { useEffect } from "react";
 import { useEditor, useValue, type Editor } from "tldraw";
+import { nudgeItem } from "./threads";
 import { groupsOn, groupSelected, leaveGroup, selectedCards, selectedGroups, selectionIsOneGroup, ungroupSelected } from "./groups";
 import { addArrow, addTextCard, arrangeCards, board, copyText, deleteCard, READ_ONLY, restoreCard, saveGroup, say, searching, stackCards, TOKEN, tool, type Tool } from "./model";
 import { goTo } from "./navigate";
@@ -108,6 +109,11 @@ export function Toolbar({ editor }: { editor: Editor }) {
       if (command && event.key === "-") return (event.preventDefault(), void editor.zoomOut(undefined, { animation: { duration: ZOOM_MS } }));
       if (command && event.key === "0") return (event.preventDefault(), void editor.resetZoom(undefined, { animation: { duration: ZOOM_MS } }));
       if (event.shiftKey && (event.key === "!" || event.code === "Digit1")) return (event.preventDefault(), fitCards(editor));
+      if (event.altKey && !command && !READ_ONLY && event.key.startsWith("Arrow") && nudgeItem(editor, event.key)) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       if (command && !READ_ONLY && event.key.toLowerCase() === "g") {
         event.preventDefault();
         event.stopPropagation();

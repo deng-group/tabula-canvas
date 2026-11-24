@@ -78,8 +78,9 @@ addEventListener("message", (event) => {
 ```
 board.json                          {"title", "pages": [page ids], "python"?}
 pages/<page>/page.json              {"title", "variables": {name: {"type": "number", "min", "max", "step", "value"} | {"type": "choice", "options", "value"}},
-                                     "stacks"?: {name: {"gap"}}, "arrows"?: {id: {"from", "to", "label"?}},
-                                     "groups"?: {id: {"cards": [card ids], "title"?}}}
+                                     "stacks"?: {name: {"gap", "cards"?: [stored order]}}, "arrows"?: {id: {"from", "to", "label"?}},
+                                     "groups"?: {id: {"cards": [card ids], "title"?}},
+                                     "threads"?: [{"id", "title", "groups": [group ids or ids of cards in no group]}], "threadsAt"?: {"x", "y"}}
 pages/<page>/cards/<card>/card.json {"title", "x", "y", "w", "h", "script", "depends", "bind", "timeout",
                                      one kind at most: "text"? (Markdown; "source"? a .md file it follows), "control"?, "embed"? (an address or
                                      an absolute file path), "button"? (its label), "section"?, "cite"? (any citation form),
@@ -102,7 +103,7 @@ A workspace's `tabula.json` may name a paperbank library, so a cited paper the l
   keeps any card's, and `tabula check` reports a fixed card whose content is cut off.
 - When a card grows or shrinks, the cards below it that share some of its width move by the same amount, so the gaps stay
   as they were. A shrink moves them up only as far as no other card allows.
-- A stack is a column: its cards sit one under another, `gap` apart (24), in order of y, at the x of the top card. Dragging
+- A stack is a column: its cards sit one under another, `gap` apart (24), in their stored order (`stacks.<name>.cards`, written by `stack set`, `arrange` and a drag within the column; a card added without a place goes last), at the x of the first card. The order is never read back from y, so moving the head card moves the whole column and puts no member above its heading. Dragging
   a card within its column changes its place; dragging it out takes it out of the stack. `arrange` makes columns of the
   selected cards, each card into the shortest column (a masonry layout).
 - A group is cards that select and move together, as grouped objects in a slide editor: a click on any member selects the
@@ -111,6 +112,8 @@ A workspace's `tabula.json` may name a paperbank library, so a cited paper the l
   A card is in at most one group, a group holds at least two cards, and a card removed from the board leaves its group.
   CLI: `tabula group add <id> <a,b,c> [--title T]`, `group rm <id>`, `group move <id> --x X --y Y`; a plan lists
   `"groups": [{"id", "cards", "title"?}]` per page and `--prune` dissolves the groups it does not list.
+- Threads (`tabula thread add <id> --title T [--after THREAD | --first]`, `thread set <id> --title T`, `thread rm <id>`, `thread move <id> --after THREAD | --first`) turn a page into columns along x, each a topic or subtopic with its title as a header above it. Along y a thread holds an ordered list of items: a group, or a card in no group (a group of one). The server places everything: an item's frame fits around its cards, which keep their places relative to each other; items stack down the thread `24` apart; a thread is as wide as its widest item and threads sit `48` apart. A card that grows inside a group pushes only the cards of that group below it that share its width; the group's frame grows and only the items below it in the same thread move. A push never crosses into another thread, and widening an item moves the threads to its right. The order (thread order, item order) is stored in `page.json`, never read from y. A page without threads keeps free placement; a card in no group on a threaded page is a group of one, adopted at the foot of the last thread when no thread lists it, and a thread-placed card refuses `--x`/`--y` (`tabula card set <id> --thread T [--after ITEM]`, `group add ... --thread T [--after ITEM]`, `group move <id> --thread T [--after ITEM]` place it). Removing a thread hands its items to the thread before it. A plan lists `"threads": [{"id", "title", "groups": [...]}]` per page in order; `--prune` removes the threads it does not list. `tabula outline` shows thread, group and card; `tabula check` reports no overlap between items laid out by threads. In the browser a dragged group or card follows the pointer while the items around it slide, animated, to where the layout would put them; letting go saves the place. A thread header dragged sideways reorders the threads. Alt+Left/Right moves the selected group to the previous or next thread, Alt+Up/Down moves it within its thread. References: [Figma auto layout](https://help.figma.com/hc/en-us/articles/360040451373) (frames that hug their content in a stacked flow) and [react-grid-layout](https://github.com/react-grid-layout/react-grid-layout) (live push-aside while dragging).
+- `tabula settle` loads each page with nothing culled, so a card far outside the viewport is measured too.
 - Moving a section moves the cards inside it. Arrows are tldraw arrows bound to both cards, so they follow the cards.
 - A new card is placed `--below` or `--right-of` another, at the foot of a `--stack`, at `--x --y`, or else below every card.
 
