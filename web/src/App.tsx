@@ -42,7 +42,8 @@ import { Panel } from "./Panel";
 import { Rail } from "./Rail";
 import { SearchDialog } from "./Search";
 import { fitCards, TextPlacer, Toolbar } from "./Toolbar";
-import { pushUndo } from "./undo";
+import { keepGroupsSelected } from "./groups";
+import { pushUndo, together, type Step } from "./undo";
 
 export { pageIdOf, shapeIdOf };
 
@@ -220,6 +221,13 @@ function alignWhileDragging(editor: Editor): void {
 function keepCardsInSync(editor: Editor): () => void {
   const pending = new Map<string, ReturnType<typeof setTimeout>>();
   const startedAt = new Map<string, { x: number; y: number; w: number; h: number }>();
+  const settled: Step[] = [];
+  let flush: ReturnType<typeof setTimeout> | undefined;
+  const keep = (step: Step) => {
+    settled.push(step);
+    clearTimeout(flush);
+    flush = setTimeout(() => pushUndo(together(settled.splice(0))), 40);
+  };
   const stopChanges = editor.sideEffects.registerAfterChangeHandler("shape", (before, after, source) => {
     if (source !== "user" || after.type !== CARD) return;
     const shape = after as CardShape;
@@ -237,7 +245,7 @@ function keepCardsInSync(editor: Editor): () => void {
         const card = board.get()?.pages.find((p) => p.id === latest.props.page)?.cards.find((c) => c.id === latest.props.card);
         const send = (to: typeof box) => (card?.collapsed ? { x: to.x, y: to.y, w: to.w } : to);
         void saveCard(latest.props.page, latest.props.card, send(box));
-        pushUndo({ undo: () => void saveCard(latest.props.page, latest.props.card, { ...send(start), from: "undo" }), redo: () => void saveCard(latest.props.page, latest.props.card, { ...send(box), from: "undo" }) });
+        keep({ undo: () => void saveCard(latest.props.page, latest.props.card, { ...send(start), from: "undo" }), redo: () => void saveCard(latest.props.page, latest.props.card, { ...send(box), from: "undo" }) });
       }, 250),
     );
   });
@@ -447,7 +455,7 @@ export function App() {
     let stopped = false;
     if (READ_ONLY) editor.updateInstanceState({ isReadonly: true });
     alignWhileDragging(editor);
-    const stops = [settleZoomVariable(editor), keepCardsInSync(editor), listen(editor), releaseActiveCard(), wheelAlwaysMovesBoard(editor), stripTldrawTitles(editor), ...(READ_ONLY ? [] : [takeContent(editor)])];
+    const stops = [settleZoomVariable(editor), keepCardsInSync(editor), keepGroupsSelected(editor), listen(editor), releaseActiveCard(), wheelAlwaysMovesBoard(editor), stripTldrawTitles(editor), ...(READ_ONLY ? [] : [takeContent(editor)])];
     void loadBoard().then((loaded) => {
       if (stopped) return;
       mirror(editor, loaded);

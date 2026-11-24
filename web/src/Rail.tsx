@@ -4,13 +4,13 @@
  * renamed by a double-click, added at the foot. Under the pages, the current page's variables, each with a button to
  * put its control on the canvas when it has none there.
  */
-import { Check, House, Copy, PanelLeft, Plus, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { Check, House, Copy, PanelLeft, Pencil, Plus, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { closestCenter, DndContext, PointerSensor, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { arrayMove, SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { useEffect, useRef, useState } from "react";
 import { useValue, type Editor } from "tldraw";
-import { addControl, addPage, board, copyText, deletePage, movePage, READ_ONLY, renamePage, say, TOKEN, values, copyPageReference, viewOnly } from "./model";
+import { addControl, addPage, board, copyText, deletePage, movePage, READ_ONLY, renameBoard, renamePage, say, TOKEN, values, copyPageReference, viewOnly } from "./model";
 
 const SLIDE = { duration: 200, easing: "cubic-bezier(0.16, 1, 0.3, 1)" };
 
@@ -41,31 +41,58 @@ function slug(title: string, taken: string[]): string {
   return id;
 }
 
-function PageRow({ editor, id, title, current }: { editor: Editor; id: string; title: string; current: boolean }) {
+/** An inline field for a name: Enter or leaving it saves (the server refuses an empty name with its own message), Escape cancels. */
+function NameField({ value, label, className, onSave, onDone }: { value: string; label: string; className: string; onSave: (name: string) => Promise<unknown>; onDone: () => void }) {
+  const [draft, setDraft] = useState(value);
+  const finished = useRef(false);
+  const finish = (save: boolean) => {
+    if (finished.current) return;
+    finished.current = true;
+    onDone();
+    if (save && draft.trim() !== value) void onSave(draft.trim()).catch(() => undefined);
+  };
+  return (
+    <input
+      className={className}
+      autoFocus
+      aria-label={label}
+      value={draft}
+      onFocus={(e) => e.currentTarget.select()}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => finish(true)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") finish(true);
+        if (e.key === "Escape") finish(false);
+      }}
+    />
+  );
+}
+
+function BoardTitle({ title }: { title: string | undefined }) {
   const [renaming, setRenaming] = useState(false);
+  const locked = useValue(viewOnly);
+  const editable = !READ_ONLY && !locked && title !== undefined;
+  if (renaming && title !== undefined) return <NameField value={title} label="Board title" className="rail-input rail-title-input" onSave={renameBoard} onDone={() => setRenaming(false)} />;
+  return (
+    <div className="rail-title-row">
+      <h1 className="rail-title" onDoubleClick={() => editable && setRenaming(true)}>
+        {title}
+      </h1>
+      {editable ? (
+        <button className="icon-button small rail-title-edit" aria-label="Rename the board" onClick={() => setRenaming(true)}>
+          <Pencil size={13} strokeWidth={1.75} />
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function PageRow({ editor, id, title, current, renaming, setRenaming }: { editor: Editor; id: string; title: string; current: boolean; renaming: boolean; setRenaming: (on: boolean) => void }) {
   const [confirming, setConfirming] = useState(false);
-  const [draft, setDraft] = useState(title);
   const locked = useValue(viewOnly);
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id, disabled: READ_ONLY || locked || renaming, transition: SLIDE });
   const place = { transform: transform ? CSS.Translate.toString({ ...transform, x: 0 }) : undefined, transition };
-  const finish = () => {
-    setRenaming(false);
-    if (draft.trim() && draft.trim() !== title) void renamePage(id, draft.trim());
-  };
-  if (renaming)
-    return (
-      <input
-        className="rail-input"
-        autoFocus
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={finish}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") finish();
-          if (e.key === "Escape") setRenaming(false);
-        }}
-      />
-    );
+  if (renaming) return <NameField value={title} label="Page title" className="rail-input" onSave={(name) => renamePage(id, name)} onDone={() => setRenaming(false)} />;
   const remove = () => {
     setConfirming(false);
     void deletePage(id);
@@ -77,9 +104,7 @@ function PageRow({ editor, id, title, current }: { editor: Editor; id: string; t
         aria-current={current ? "page" : undefined}
         onClick={() => editor.setCurrentPage(`page:${id}` as never)}
         onDoubleClick={() => {
-          if (READ_ONLY || locked) return;
-          setDraft(title);
-          setRenaming(true);
+          if (!READ_ONLY && !locked) setRenaming(true);
         }}
       >
         <span className="rail-row-title">{title}</span>
@@ -95,6 +120,11 @@ function PageRow({ editor, id, title, current }: { editor: Editor; id: string; t
         </span>
       ) : (
         <>
+          {locked ? null : (
+            <button className="icon-button small rail-row-edit" aria-label={`Rename page ${title}`} onClick={() => setRenaming(true)}>
+              <Pencil size={13} strokeWidth={1.75} />
+            </button>
+          )}
           <button
             className="icon-button small rail-row-copy"
             aria-label="Copy page reference"
@@ -118,6 +148,7 @@ export function Rail({ editor }: { editor: Editor }) {
   const [open, setOpen] = useState(() => stored(OPEN_KEY) !== "shut");
   const [width, setWidth] = useState(() => Math.min(MAX_W, Math.max(MIN_W, Number(stored(WIDTH_KEY)) || 232)));
   const [adding, setAdding] = useState(false);
+  const [renamingPage, setRenamingPage] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   const loaded = useValue(board);
   const currentPage = useValue("page", () => editor.getCurrentPageId().slice("page:".length), [editor]);
@@ -128,6 +159,17 @@ export function Rail({ editor }: { editor: Editor }) {
   const pointer = useSensor(PointerSensor, { activationConstraint: { distance: 4 } });
   const sensors = useSensors(...(READ_ONLY ? [] : [pointer]));
   useEffect(() => setOrder(null), [loaded]);
+  useEffect(() => {
+    if (READ_ONLY || locked) return;
+    const onKey = (event: KeyboardEvent) => {
+      const active = document.activeElement;
+      if (event.key !== "F2" || editor.getEditingShapeId() || (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || (active as HTMLElement).isContentEditable))) return;
+      event.preventDefault();
+      setRenamingPage(currentPage);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [editor, currentPage, locked]);
   const pages = loaded?.pages ?? [];
   const ids = order ?? pages.map((p) => p.id);
   const drop = ({ active, over }: DragEndEvent) => {
@@ -179,13 +221,13 @@ export function Rail({ editor }: { editor: Editor }) {
             <Copy size={16} strokeWidth={1.75} />
           </button>
         </header>
-        <h1 className="rail-title">{loaded?.title}</h1>
+        <BoardTitle title={loaded?.title} />
         <div className="rail-section">
           <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={drop}>
             <SortableContext items={ids} strategy={verticalListSortingStrategy}>
               {ids.map((pid) => {
                 const p = pages.find((candidate) => candidate.id === pid);
-                return p ? <PageRow key={p.id} editor={editor} id={p.id} title={p.title} current={p.id === currentPage} /> : null;
+                return p ? <PageRow key={p.id} editor={editor} id={p.id} title={p.title} current={p.id === currentPage} renaming={renamingPage === p.id} setRenaming={(on) => setRenamingPage(on ? p.id : null)} /> : null;
               })}
             </SortableContext>
           </DndContext>

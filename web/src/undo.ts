@@ -10,6 +10,18 @@ export interface Step {
 const done: Step[] = [];
 const undone: Step[] = [];
 
+/** Several steps as one: a drag of a group moves every member, and one undo puts them all back. */
+export function together(steps: Step[]): Step {
+  return {
+    undo: () => {
+      for (const step of steps) step.undo();
+    },
+    redo: () => {
+      for (const step of steps) step.redo();
+    },
+  };
+}
+
 export function pushUndo(step: Step): void {
   done.push(step);
   if (done.length > 200) done.shift();

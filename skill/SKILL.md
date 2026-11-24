@@ -123,6 +123,12 @@ of its content (HTML, table, image, text, paper), and the cards below it move to
 - Sections: `tabula section add <id> --title "..." --x --y --w --h` draws a titled region behind cards; moving it moves
   the cards inside.
 - Arrows: `tabula arrow add <from> <to> [--title label]`, `tabula arrow rm <id>` (ids in `outline`).
+- Groups: `tabula group add <id> <a,b,c> [--title T]` makes cards select and move together, as grouped objects in a slide
+  editor (a card is in at most one group; a group holds two or more cards; removing a card takes it out of its group).
+  `tabula group rm <id>` ungroups (the cards stay); `tabula group move <id> --x X --y Y` moves every member by the same
+  offset so the group's top-left lands there. `outline` shows each card's group; a plan lists
+  `"groups": [{"id": "pair", "cards": ["a", "b"], "title": "..."}]` per page, and `--prune` dissolves the groups the plan
+  no longer lists.
 - Steps: `--step N` on cards gives the page a reading order; the user walks it with the arrow keys.
 
 ## Card kinds
@@ -236,7 +242,8 @@ refused).
 The user selects and drags (V), pans (H, two-finger scroll over anything, cards included), zooms (pinch, Cmd/Ctrl +/-,
 Shift 1 to fit), clicks into a card to scroll inside it, writes text blocks (T, double-click to edit), comments (C),
 deletes (Delete) and undoes (Cmd/Ctrl+Z), searches (Cmd/Ctrl+K), drops or pastes files, addresses, DOIs and words onto
-the board, follows links and buttons (Back returns), and stacks, arranges, connects or copies the link of selected cards. The left panel lists the pages and the current
+the board, follows links and buttons (Back returns), and stacks, arranges, connects or copies the link of selected cards. Select two or more cards and press Ctrl/Cmd+G (or the Group button in the selection bar) to group them, Ctrl/Cmd+Shift+G (or Ungroup) to take a group apart; a click on any member selects the whole group, a drag moves all members, a double-click on a member enters the group and selects that member alone (Escape leaves it); undo and redo cover grouping. Double-click the board title in the left panel (or its pencil) to rename the board, double-click a page row (or its pencil, or F2 for the current page) to rename a page; Enter or leaving the field saves, Escape cancels, an empty name is refused by the server.
+The left panel lists the pages and the current
 page's variables, each page row's Copy page reference (copy icon, on hover or focus) puts a sentence on the clipboard naming the tabula board and page, its `<token>/<page>` link and the `tabula outline --page <page>` command that reads it, the House button at its top returns to the workspace home and the Copy board id button beside it puts the board token on the clipboard; the board title stays on one line, cut with an ellipsis when the rail is narrow, and the page list has no "Pages" heading; the right panel holds the page's comments and the Board (Queue, Answered, Held, Done), with a Copy page reference button beside its toggle for the current page, shown open or shut, and a Read only switch (lock icon, remembered per board in that browser; shown only while the panel is open) that locks the canvas and the page list and hides the tool row. Each panel's toggle stays in its window corner, open or shut.
 
 ## The read-only address

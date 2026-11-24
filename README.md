@@ -78,7 +78,8 @@ addEventListener("message", (event) => {
 ```
 board.json                          {"title", "pages": [page ids], "python"?}
 pages/<page>/page.json              {"title", "variables": {name: {"type": "number", "min", "max", "step", "value"} | {"type": "choice", "options", "value"}},
-                                     "stacks"?: {name: {"gap"}}, "arrows"?: {id: {"from", "to", "label"?}}}
+                                     "stacks"?: {name: {"gap"}}, "arrows"?: {id: {"from", "to", "label"?}},
+                                     "groups"?: {id: {"cards": [card ids], "title"?}}}
 pages/<page>/cards/<card>/card.json {"title", "x", "y", "w", "h", "script", "depends", "bind", "timeout",
                                      one kind at most: "text"? (Markdown; "source"? a .md file it follows), "control"?, "embed"? (an address or
                                      an absolute file path), "button"? (its label), "section"?, "cite"? (any citation form),
@@ -104,6 +105,12 @@ A workspace's `tabula.json` may name a paperbank library, so a cited paper the l
 - A stack is a column: its cards sit one under another, `gap` apart (24), in order of y, at the x of the top card. Dragging
   a card within its column changes its place; dragging it out takes it out of the stack. `arrange` makes columns of the
   selected cards, each card into the shortest column (a masonry layout).
+- A group is cards that select and move together, as grouped objects in a slide editor: a click on any member selects the
+  whole group, a drag moves every member, a double-click on a member enters the group (Escape leaves it). Ctrl/Cmd+G
+  groups the selected cards, Ctrl/Cmd+Shift+G ungroups them, and the selection bar has Group and Ungroup buttons.
+  A card is in at most one group, a group holds at least two cards, and a card removed from the board leaves its group.
+  CLI: `tabula group add <id> <a,b,c> [--title T]`, `group rm <id>`, `group move <id> --x X --y Y`; a plan lists
+  `"groups": [{"id", "cards", "title"?}]` per page and `--prune` dissolves the groups it does not list.
 - Moving a section moves the cards inside it. Arrows are tldraw arrows bound to both cards, so they follow the cards.
 - A new card is placed `--below` or `--right-of` another, at the foot of a `--stack`, at `--x --y`, or else below every card.
 

@@ -20,6 +20,7 @@ import { ChartView } from "./Chart";
 import { Control } from "./Controls";
 import { MarkdownView, MathText } from "./Markdown";
 import { activeCard, addCard, searching, BASE, board, cardKey, figureNumber, cardStates, citations, fitCard, openPopouts, PREFIX, preview, READ_ONLY, reportOverflow, saveCard, values, type Card, type CardOutput, type Citation, type Preview } from "./model";
+import { enterGroup } from "./groups";
 import { followLink } from "./navigate";
 import { pushUndo } from "./undo";
 
@@ -592,6 +593,10 @@ export class CardShapeUtil extends BaseBoxShapeUtil<CardShape> {
   override canEdit(shape: CardShape) {
     const card = findCard(shape.props.page, shape.props.card);
     return !READ_ONLY && card?.text !== undefined && !card.source;
+  }
+
+  override onDoubleClick(shape: CardShape) {
+    if (enterGroup(this.editor, shape)) return { id: shape.id, type: CARD as typeof CARD };
   }
 
   override canBind() {

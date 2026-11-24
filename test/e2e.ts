@@ -21,6 +21,15 @@ function check(name: string, ok: boolean, detail = ""): void {
   process.stdout.write(`${ok ? "pass" : "FAIL"}  ${name}${detail ? `  (${detail})` : ""}\n`);
 }
 
+async function until(test: () => boolean, ms = 8000): Promise<boolean> {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (test()) return true;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return test();
+}
+
 function tabula(...args: string[]): string {
   const run = spawnSync(TABULA, [...args, "--board", board], { encoding: "utf8", env: { ...process.env, TABULA_PYTHON: PYTHON } });
   if (run.status !== 0) throw new Error(`tabula ${args.join(" ")} failed: ${run.stderr}`);
@@ -391,6 +400,181 @@ try {
   writeFileSync(join(dir, "plan.json"), JSON.stringify({ pages: [{ id: "plan", title: "Plan", cards: [{ id: "a", text: "first" }, { id: "b", text: "second", below: "a" }], arrows: [{ from: "a", to: "b" }] }] }));
   const applied = JSON.parse(tabula("apply", join(dir, "plan.json"))) as { made: string[] };
   check("tabula apply builds a page in one call", applied.made.length === 2 && tabula("outline").includes("arrow a-to-b"), JSON.stringify(applied));
+
+
+  tabula("page", "add", "grp", "--title", "Grouping");
+  tabula("text", "add", "ga", "--page", "grp", "--text", "alpha", "--x", "0", "--y", "0", "--w", "300");
+  tabula("text", "add", "gb", "--page", "grp", "--text", "beta", "--x", "400", "--y", "0", "--w", "300");
+  tabula("text", "add", "gc", "--page", "grp", "--text", "gamma", "--x", "0", "--y", "200", "--w", "300");
+  tabula("text", "add", "gd", "--page", "grp", "--text", "delta", "--x", "400", "--y", "200", "--w", "300");
+  const groupsOf = (pageId: string) => (JSON.parse(readFileSync(join(board, "pages", pageId, "page.json"), "utf8")) as { groups?: Record<string, { cards: string[]; title?: string }> }).groups ?? {};
+  const cardAt = (pageId: string, id: string) => JSON.parse(readFileSync(join(board, "pages", pageId, "cards", id, "card.json"), "utf8")) as { x: number; y: number };
+
+  const added = JSON.parse(tabula("group", "add", "pair", "ga,gb", "--page", "grp", "--title", "Pair")) as { id: string };
+  check("tabula group add writes the group into the page file", added.id === "pair" && groupsOf("grp").pair?.cards.join() === "ga,gb" && groupsOf("grp").pair?.title === "Pair", JSON.stringify(groupsOf("grp")));
+  const grouped = tabula("outline", "--page", "grp");
+  check("tabula outline shows each card's group and the group", grouped.includes("group pair") && grouped.includes("group pair: ga, gb"), grouped.split("\n").filter((l) => l.includes("group")).join(" | "));
+  check("tabula show includes the groups", (JSON.parse(tabula("show")) as { pages: { id: string; groups?: object }[] }).pages.find((p) => p.id === "grp")?.groups !== undefined);
+  tabula("group", "move", "pair", "--x", "100", "--y", "50", "--page", "grp");
+  check("tabula group move shifts every member by the same offset", cardAt("grp", "ga").x === 100 && cardAt("grp", "ga").y === 50 && cardAt("grp", "gb").x === 500 && cardAt("grp", "gb").y === 50, JSON.stringify([cardAt("grp", "ga"), cardAt("grp", "gb")]));
+  tabula("group", "move", "pair", "--x", "0", "--y", "0", "--page", "grp");
+  tabula("group", "add", "other", "gb,gc", "--page", "grp");
+  check("a card put in a new group leaves its old one, which dissolves below two cards", Object.keys(groupsOf("grp")).join() === "other", JSON.stringify(groupsOf("grp")));
+  tabula("group", "rm", "other", "--page", "grp");
+  check("tabula group rm ungroups and leaves the cards", Object.keys(groupsOf("grp")).length === 0 && existsSync(join(board, "pages", "grp", "cards", "gb", "card.json")));
+  tabula("group", "add", "trio", "ga,gb,gc", "--page", "grp");
+  tabula("card", "rm", "gc", "--page", "grp");
+  check("removing a card takes it out of its group", groupsOf("grp").trio?.cards.join() === "ga,gb", JSON.stringify(groupsOf("grp")));
+  tabula("card", "rm", "gb", "--page", "grp");
+  check("a group left with one card dissolves", Object.keys(groupsOf("grp")).length === 0);
+  tabula("text", "add", "gb", "--page", "grp", "--text", "beta", "--x", "400", "--y", "0", "--w", "300");
+  tabula("text", "add", "gc", "--page", "grp", "--text", "gamma", "--x", "0", "--y", "200", "--w", "300");
+
+  const planCards = [{ id: "a", text: "one" }, { id: "b", text: "two", below: "a" }, { id: "c", text: "three", below: "b" }, { id: "d", text: "four", below: "c" }];
+  writeFileSync(join(dir, "groups-plan.json"), JSON.stringify({ pages: [{ id: "gplan", title: "Group plan", cards: planCards, groups: [{ id: "ab", cards: ["a", "b"], title: "First two" }, { id: "cd", cards: ["c", "d"] }] }] }));
+  tabula("apply", join(dir, "groups-plan.json"));
+  check("tabula apply makes the groups of a plan", Object.keys(groupsOf("gplan")).join() === "ab,cd" && groupsOf("gplan").ab?.title === "First two", JSON.stringify(groupsOf("gplan")));
+  writeFileSync(join(dir, "groups-plan2.json"), JSON.stringify({ pages: [{ id: "gplan", title: "Group plan", cards: planCards, groups: [{ id: "ab", cards: ["a", "b"] }] }] }));
+  tabula("apply", join(dir, "groups-plan2.json"));
+  check("without --prune a plan leaves the groups it does not list", Object.keys(groupsOf("gplan")).join() === "ab,cd", JSON.stringify(groupsOf("gplan")));
+  tabula("apply", join(dir, "groups-plan2.json"), "--prune");
+  check("--prune removes the groups the plan no longer lists", Object.keys(groupsOf("gplan")).join() === "ab", JSON.stringify(groupsOf("gplan")));
+
+  const gp = await browser.newPage({ viewport: { width: 1400, height: 800 } });
+  gp.on("pageerror", (error) => errors.push(String(error)));
+  await gp.goto(`${base}/?page=grp`);
+  await gp.locator(".text-words", { hasText: "alpha" }).waitFor({ timeout: 20_000 });
+  await gp.getByRole("button", { name: "Fit all cards" }).click();
+  await gp.waitForTimeout(500);
+  const selectedCount = () => gp.evaluate(() => (window as unknown as { __TABULA_EDITOR__: { getSelectedShapeIds(): string[] } }).__TABULA_EDITOR__.getSelectedShapeIds().length);
+  const wordsOf = (text: string) => gp.locator(".text-words", { hasText: text });
+  const centre = async (text: string) => {
+    const box = (await wordsOf(text).boundingBox())!;
+    return { x: box.x + 30, y: box.y + 12 };
+  };
+  const clickWord = async (text: string, modifiers: "Shift"[] = []) => {
+    const at = await centre(text);
+    for (const key of modifiers) await gp.keyboard.down(key);
+    await gp.mouse.click(at.x, at.y);
+    for (const key of modifiers) await gp.keyboard.up(key);
+  };
+  const clickEmpty = async () => {
+    const at = await gp.evaluate(() => (window as unknown as { __TABULA_EDITOR__: { pageToScreen(p: { x: number; y: number }): { x: number; y: number } } }).__TABULA_EDITOR__.pageToScreen({ x: 850, y: 420 }));
+    await gp.mouse.click(at.x, at.y);
+  };
+
+  await clickWord("alpha");
+  await clickWord("beta", ["Shift"]);
+  check("two cards selected show a Group button", (await selectedCount()) === 2 && (await gp.getByRole("button", { name: "Group", exact: true }).count()) === 1 && (await gp.getByRole("button", { name: "Ungroup" }).count()) === 0);
+  await gp.keyboard.press("Control+g");
+  check("Ctrl+G groups the selected cards", await until(() => Object.values(groupsOf("grp")).some((g) => g.cards.join() === "ga,gb")), JSON.stringify(groupsOf("grp")));
+  await clickEmpty();
+  check("a click on empty canvas clears the selection", (await selectedCount()) === 0);
+  await clickWord("alpha");
+  check("a click on one member selects the whole group", (await selectedCount()) === 2, String(await selectedCount()));
+  check("a selected group shows an Ungroup button and no Group button", (await gp.getByRole("button", { name: "Ungroup" }).count()) === 1 && (await gp.getByRole("button", { name: "Group", exact: true }).count()) === 0);
+
+  const groupBefore = [cardAt("grp", "ga"), cardAt("grp", "gb")];
+  const from = await centre("alpha");
+  await gp.waitForTimeout(600);
+  await gp.mouse.move(from.x, from.y);
+  await gp.mouse.down();
+  await gp.mouse.move(from.x + 90, from.y + 60, { steps: 10 });
+  await gp.mouse.up();
+  await until(() => cardAt("grp", "ga").x !== groupBefore[0]!.x && cardAt("grp", "gb").x !== groupBefore[1]!.x, 5000);
+  await gp.waitForTimeout(400);
+  const groupAfter = [cardAt("grp", "ga"), cardAt("grp", "gb")];
+  const shifts = [groupAfter[0]!.x - groupBefore[0]!.x, groupAfter[0]!.y - groupBefore[0]!.y, groupAfter[1]!.x - groupBefore[1]!.x, groupAfter[1]!.y - groupBefore[1]!.y];
+  check("dragging one member moves every member by the same offset", shifts[0]! > 20 && shifts[1]! > 10 && shifts[0] === shifts[2] && shifts[1] === shifts[3], shifts.join(" "));
+  await gp.keyboard.press("Control+z");
+  check("one undo puts the whole dragged group back", await until(() => cardAt("grp", "ga").x === groupBefore[0]!.x && cardAt("grp", "gb").x === groupBefore[1]!.x), JSON.stringify([cardAt("grp", "ga"), cardAt("grp", "gb")]));
+
+  await gp.waitForTimeout(500);
+  const inside = await centre("alpha");
+  await gp.mouse.dblclick(inside.x, inside.y);
+  await gp.waitForTimeout(300);
+  const editingText = await gp.evaluate(() => document.activeElement?.classList.contains("text-edit") ?? false);
+  check("a double-click on a member enters the group and selects that member alone", (await selectedCount()) === 1 && !editingText, `${await selectedCount()} selected, editing ${editingText}`);
+  await clickWord("beta");
+  check("inside the group another member is selected on its own", (await selectedCount()) === 1);
+  await gp.keyboard.press("Escape");
+  check("Escape leaves the group with the whole group selected", (await selectedCount()) === 2, String(await selectedCount()));
+  await clickEmpty();
+
+  await clickWord("alpha");
+  await gp.getByRole("button", { name: "Ungroup" }).click();
+  check("the Ungroup button takes the group apart", await until(() => Object.keys(groupsOf("grp")).length === 0));
+  await gp.keyboard.press("Control+z");
+  check("undo of Ungroup brings the group back", await until(() => Object.keys(groupsOf("grp")).length === 1));
+  await gp.keyboard.press("Control+Shift+z");
+  check("redo of Ungroup takes it apart again", await until(() => Object.keys(groupsOf("grp")).length === 0));
+  await gp.waitForTimeout(400);
+  await clickEmpty();
+  await clickWord("alpha");
+  await clickWord("gamma", ["Shift"]);
+  await gp.getByRole("button", { name: "Group", exact: true }).click();
+  check("the Group button groups the selected cards", await until(() => Object.values(groupsOf("grp")).some((g) => g.cards.join() === "ga,gc")), JSON.stringify(groupsOf("grp")));
+  await gp.keyboard.press("Control+z");
+  check("undo of Group removes the group", await until(() => Object.keys(groupsOf("grp")).length === 0));
+  await gp.keyboard.press("Control+Shift+z");
+  check("redo of Group makes it again", await until(() => Object.keys(groupsOf("grp")).length === 1));
+  await gp.waitForTimeout(400);
+  await gp.keyboard.press("Control+Shift+g");
+  check("Ctrl+Shift+G ungroups the selected group", await until(() => Object.keys(groupsOf("grp")).length === 0), JSON.stringify(groupsOf("grp")));
+
+  tabula("group", "add", "kept", "ga,gb", "--page", "grp");
+  await gp.reload();
+  await wordsOf("alpha").waitFor({ timeout: 20_000 });
+  await gp.getByRole("button", { name: "Fit all cards" }).click();
+  await gp.waitForTimeout(500);
+  await clickWord("beta");
+  check("a group written by the CLI selects as one after a reload", (await selectedCount()) === 2, String(await selectedCount()));
+  await gp.keyboard.press("Delete");
+  check("Delete on a selected group deletes its members", await until(() => !existsSync(join(board, "pages", "grp", "cards", "ga")) && !existsSync(join(board, "pages", "grp", "cards", "gb"))) && Object.keys(groupsOf("grp")).length === 0);
+  await gp.keyboard.press("Control+z");
+  check("undo of the delete brings back the cards and their group", await until(() => existsSync(join(board, "pages", "grp", "cards", "ga", "card.json")) && existsSync(join(board, "pages", "grp", "cards", "gb", "card.json")) && groupsOf("grp").kept?.cards.length === 2), JSON.stringify(groupsOf("grp")));
+
+  const titleOnDisk = () => (JSON.parse(readFileSync(join(board, "board.json"), "utf8")) as { title: string }).title;
+  await gp.locator(".rail-title").dblclick();
+  await gp.getByLabel("Board title").fill("E2E renamed");
+  await gp.keyboard.press("Enter");
+  check("double-clicking the board title edits it and Enter saves it", await until(() => titleOnDisk() === "E2E renamed"), titleOnDisk());
+  await gp.locator(".rail-title-row").hover();
+  await gp.getByRole("button", { name: "Rename the board" }).click();
+  await gp.getByLabel("Board title").fill("Dropped");
+  await gp.keyboard.press("Escape");
+  await gp.waitForTimeout(300);
+  check("Escape cancels a board rename", titleOnDisk() === "E2E renamed" && (await gp.locator(".rail-title").textContent()) === "E2E renamed");
+  await gp.locator(".rail-title-row").hover();
+  await gp.getByRole("button", { name: "Rename the board" }).click();
+  await gp.getByLabel("Board title").fill("   ");
+  await gp.keyboard.press("Enter");
+  await gp.locator(".problem").waitFor({ timeout: 5_000 });
+  check("an empty board title is refused with the server's message", titleOnDisk() === "E2E renamed" && ((await gp.locator(".problem").textContent()) ?? "").includes("cannot be empty"), (await gp.locator(".problem").textContent()) ?? "");
+  await gp.locator(".rail-title-row").hover();
+  await gp.getByRole("button", { name: "Rename the board" }).click();
+  await gp.getByLabel("Board title").fill("E2E");
+  await gp.getByLabel("Board title").blur();
+  check("leaving the field saves the board title", await until(() => titleOnDisk() === "E2E"), titleOnDisk());
+
+  const pageTitleOnDisk = () => (JSON.parse(readFileSync(join(board, "pages", "grp", "page.json"), "utf8")) as { title: string }).title;
+  const groupingRow = gp.locator(".rail-row-wrap", { hasText: "Grouping" });
+  await groupingRow.hover();
+  await gp.getByRole("button", { name: "Rename page Grouping", exact: true }).click();
+  await gp.getByLabel("Page title").fill("Grouped");
+  await gp.keyboard.press("Enter");
+  check("the pencil on a page row renames the page", await until(() => pageTitleOnDisk() === "Grouped"), pageTitleOnDisk());
+  await gp.locator(".rail-row-wrap", { hasText: "Grouped" }).locator(".rail-row").click();
+  await gp.keyboard.press("F2");
+  await gp.getByLabel("Page title").fill("Grouping");
+  await gp.keyboard.press("Enter");
+  check("F2 renames the current page", await until(() => pageTitleOnDisk() === "Grouping"), pageTitleOnDisk());
+  await gp.keyboard.press("F2");
+  await gp.getByLabel("Page title").fill("");
+  await gp.keyboard.press("Enter");
+  await gp.locator(".problem").waitFor({ timeout: 5_000 });
+  check("an empty page title is refused with the server's message", pageTitleOnDisk() === "Grouping" && ((await gp.locator(".problem").textContent()) ?? "").includes("cannot be empty"));
+  await gp.close();
 
   await page.reload();
   await page.locator("[data-card=table] .card-table td").first().waitFor({ timeout: 20_000 });

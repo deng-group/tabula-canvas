@@ -53,11 +53,17 @@ export interface Arrow {
   label?: string;
 }
 
+export interface Group {
+  cards: string[];
+  title?: string;
+}
+
 export interface Page {
   id: string;
   title: string;
   variables: Record<string, Variable>;
   arrows?: Record<string, Arrow>;
+  groups?: Record<string, Group>;
   cards: Card[];
 }
 
@@ -139,6 +145,15 @@ export const activeCard = atom<string | null>("activeCard", null);
 /** The collapsed cards whose popout is open. */
 export const openPopouts = atom<string[]>("openPopouts", []);
 export const searching = atom<boolean>("searching", false);
+/** The group the user has entered by double-clicking one of its cards: its members are selected one at a time until Escape or a click outside. */
+export const enteredGroup = atom<{ page: string; id: string } | null>("enteredGroup", null);
+
+/** The name of the group a card is in, if any. */
+export function groupOfCard(page: string, card: string): string | undefined {
+  const groups = board.get()?.pages.find((p) => p.id === page)?.groups ?? {};
+  for (const [name, group] of Object.entries(groups)) if (group.cards.includes(card)) return name;
+  return undefined;
+}
 
 const VIEW_ONLY_KEY = `tabula.viewOnly.${TOKEN}`;
 function storedViewOnly(): boolean {
@@ -247,6 +262,11 @@ export const stackCards = (page: string, name: string, cards: string[]) => call(
 
 export const arrangeCards = (page: string, cards: string[], columns: number) => call("POST", `/api/pages/${page}/arrange`, { cards, columns, prefix: `column-${Date.now().toString(36)}` });
 
+export const saveGroup = (page: string, id: string, cards: string[], title?: string) =>
+  call("POST", `/api/pages/${page}/groups`, { id, cards, ...(title ? { title } : {}) }) as Promise<{ id: string; groups: Record<string, Group> }>;
+
+export const replaceGroups = (page: string, groups: Record<string, Group>) => call("PUT", `/api/pages/${page}/groups`, { groups });
+
 export const addArrow = (page: string, from: string, to: string) => call("POST", `/api/pages/${page}/arrows`, { from, to });
 
 export const removeArrow = (page: string, id: string) => call("DELETE", `/api/pages/${page}/arrows/${id}`);
@@ -324,6 +344,8 @@ export const addCard = (page: string, fields: Record<string, unknown>) => call("
 export const addPage = (id: string, title: string) => call("POST", "/api/pages", { id, title });
 
 export const renamePage = (id: string, title: string) => call("PATCH", `/api/pages/${id}`, { title });
+
+export const renameBoard = (title: string) => call("PATCH", `/workspace/api/boards/${TOKEN}`, { title });
 
 export const movePage = (id: string, before: string | null) => call("POST", `/api/pages/${id}/move`, { before });
 

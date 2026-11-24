@@ -84,6 +84,9 @@ const HELP = `tabula: a canvas of live cards driven by page variables
   tabula stack set <name> <a,b,c> [--gap G] | stack rm <name>   a column of cards, kept in line as they grow
   tabula arrange <a,b,c> [--columns N]         deal cards into N columns, each card into the shortest
   tabula arrow add <from> <to> [--title label] | arrow rm <id>
+  tabula group add <id> <a,b,c> [--title T]    cards that select and move together, as grouped objects in a slide editor
+  tabula group rm <id>                         ungroup: the group goes, its cards stay
+  tabula group move <id> --x X --y Y           every member moves by the same offset, the group's top-left corner landing on X, Y
   tabula search "<words>"                      cards of every board of the workspace by their words
   tabula refs [--format bibtex|ris]            every citation on the board, as BibTeX or RIS
 
@@ -648,6 +651,18 @@ async function main(argv: string[]): Promise<void> {
     const page = await pageOf(board, values);
     if (sub === "add") return print(await call(board, "POST", `/api/pages/${page}/arrows`, { from: need(rest[0], "the from card", "tabula arrow add <from> <to> [--title label]"), to: need(rest[1], "the to card", "tabula arrow add <from> <to>"), ...(values.title ? { label: values.title } : {}) }));
     if (sub === "rm") return print(await call(board, "DELETE", `/api/pages/${page}/arrows/${need(rest[0], "the arrow id", "tabula outline  # lists the arrows")}`));
+  }
+  if (verb === "group") {
+    const name = need(rest[0], "the group id", `tabula group ${sub ?? "add"} <id> ...`);
+    const page = await pageOf(board, values);
+    if (sub === "add") return print(await call(board, "POST", `/api/pages/${page}/groups`, { id: name, cards: need(listOf(rest[1]), "the cards", `tabula group add ${name} <card,card,...>`), ...(values.title ? { title: values.title } : {}) }));
+    if (sub === "rm") return print(await call(board, "DELETE", `/api/pages/${page}/groups/${name}`));
+    if (sub === "move") {
+      const x = need(numberOf(values.x, "x"), "--x", `tabula group move ${name} --x X --y Y`);
+      const y = need(numberOf(values.y, "y"), "--y", `tabula group move ${name} --x X --y Y`);
+      return print(await call(board, "POST", `/api/pages/${page}/groups/${name}/move`, { x, y }));
+    }
+    throw new Refused(`group takes add, rm or move, not ${sub}`, "tabula group add <id> <a,b,c>");
   }
   if (verb === "trash") {
     if (sub === "restore") return print(await call(board, "POST", "/api/trash/restore", { kept: need(rest[0], "the trashed name", "tabula trash  # lists them") }));

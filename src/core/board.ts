@@ -48,6 +48,10 @@ export type BoardFile = z.infer<typeof boardFile>;
 export const arrow = z.object({ from: id, to: id, label: z.string().optional() }).strict();
 export type Arrow = z.infer<typeof arrow>;
 
+/** A group: cards that are selected and moved together, as grouped objects in a slide editor. A card is in at most one group and a group holds at least two cards. */
+export const group = z.object({ cards: z.array(id).min(2), title: z.string().optional() }).strict();
+export type Group = z.infer<typeof group>;
+
 export const pageFile = z
   .object({
     title: z.string().min(1),
@@ -55,6 +59,8 @@ export const pageFile = z
     arrows: z.record(id, arrow).optional(),
     /** Column stacks by name: the cards whose `stack` names one sit in a column, in order of y, `gap` apart. */
     stacks: z.record(id, z.object({ gap: z.number().nonnegative() }).strict()).optional(),
+    /** Groups by name: the cards of a group select and move together. */
+    groups: z.record(id, group).optional(),
   })
   .strict();
 export type PageFile = z.infer<typeof pageFile>;
@@ -167,6 +173,12 @@ export const COLLAPSED_H = 28;
 export const footprint = (card: Pick<CardFile, "h" | "collapsed">) => (card.collapsed ? COLLAPSED_H : card.h);
 
 
+
+/** The name of the group a card is in, if any. */
+export function groupOf(page: Pick<PageFile, "groups">, cardId: string): string | undefined {
+  for (const [name, members] of Object.entries(page.groups ?? {})) if (members.cards.includes(cardId)) return name;
+  return undefined;
+}
 
 export interface Card extends CardFile {
   id: string;

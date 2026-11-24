@@ -11,7 +11,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { basename, dirname, extname, isAbsolute, join } from "node:path";
 import MiniSearch from "minisearch";
 import ogs from "open-graph-scraper";
-import { citationsIn, fillValues, footprint, LINK_TARGETS, parseLink, Refused, runs, SCREEN, type Card, type Page, type Region } from "../core/board.js";
+import { citationsIn, fillValues, footprint, groupOf, LINK_TARGETS, parseLink, Refused, runs, SCREEN, type Card, type Group, type Page, type Region } from "../core/board.js";
 import { queueOrder, USER } from "../core/comments.js";
 import type { Citations } from "./citations.js";
 import { CommentStore } from "./comments.js";
@@ -302,6 +302,21 @@ export class BoardApp {
     return [...changed, ...this.layoutStack(card.page, card.stack)];
   }
 
+  /** Move every card of a group by the same offset, so the group's top-left corner lands on (x, y). */
+  private moveGroup(pageId: string, name: string, x: number, y: number): Card[] {
+    const group = this.store.page(pageId).groups?.[name];
+    if (!group) throw new Refused(`page ${pageId} has no group ${name}`, "tabula outline  # lists the groups");
+    const members = group.cards.map((id) => this.store.card(pageId, id));
+    const dx = x - Math.min(...members.map((m) => m.x));
+    const dy = y - Math.min(...members.map((m) => m.y));
+    const moved: Card[] = [];
+    for (const member of members) moved.push(this.store.updateCard(pageId, member.id, { x: member.x + dx, y: member.y + dy }));
+    const stacks = new Set<string>();
+    for (const member of moved) if (member.stack) stacks.add(member.stack);
+    for (const stack of stacks) this.layoutStack(pageId, stack);
+    return moved;
+  }
+
   private refreshDependents(page: string, name: string): void {
     for (const card of this.store.cardsOf(page)) if (card.depends.includes(name)) this.runner.refresh(card);
   }
@@ -349,10 +364,10 @@ export class BoardApp {
     return { card, moved };
   }
 
-  /** Apply a whole board plan in one call: pages, their variables, cards (made or changed), stacks and arrows. With `prune`, cards a listed page holds but the plan does not go to the trash. */
+  /** Apply a whole board plan in one call: pages, their variables, cards (made or changed), stacks, arrows and groups. With `prune`, cards a listed page holds but the plan does not go to the trash, and groups it does not list are dissolved. */
   private apply(plan: Body): Record<string, unknown> {
     const pages = Array.isArray(plan.pages) ? (plan.pages as Body[]) : null;
-    if (!pages) throw new Refused("a plan is {\"pages\": [{\"id\", \"title\", \"variables\", \"stacks\", \"cards\": [...], \"arrows\": [...]}]}", "tabula apply --help");
+    if (!pages) throw new Refused("a plan is {\"pages\": [{\"id\", \"title\", \"variables\", \"stacks\", \"cards\": [...], \"arrows\": [...], \"groups\": [...]}]}", "tabula apply --help");
     const made: string[] = [];
     const changed: string[] = [];
     const removed: string[] = [];
@@ -394,13 +409,22 @@ export class BoardApp {
         }
         this.store.updatePage(pageId, { arrows });
       }
-      if (plan.prune === true)
+      const listedGroups = new Set<string>();
+      for (const raw of Array.isArray(page.groups) ? (page.groups as Body[]) : []) {
+        const name = text(raw.id, "group id", "a group in a plan is {id, cards: [...], title?}");
+        const members = Array.isArray(raw.cards) ? raw.cards.map(String) : [];
+        listedGroups.add(name);
+        this.store.addGroup(pageId, name, members, typeof raw.title === "string" ? raw.title : undefined);
+      }
+      if (plan.prune === true) {
+        for (const name of Object.keys(this.store.page(pageId).groups ?? {})) if (!listedGroups.has(name)) this.store.removeGroup(pageId, name);
         for (const card of this.store.cardsOf(pageId))
           if (!listed.has(card.id)) {
             this.runner.forget(card);
             this.store.removeCard(pageId, card.id);
             removed.push(`${pageId}/${card.id}`);
           }
+      }
       for (const name of new Set(this.store.cardsOf(pageId).map((c) => c.stack).filter((s): s is string => !!s))) this.layoutStack(pageId, name);
     }
     this.follow();
@@ -495,10 +519,11 @@ export class BoardApp {
         const kind = card.text !== undefined ? "text" : card.control ? "control" : card.embed ? "embed" : card.button ? "button" : card.section ? "section" : card.cite ? "paper" : "script";
         const state = runs(card) ? this.runner.state(card) : null;
         const status = state ? (state.running ? "running" : state.error ? "FAILED" : state.output ? "ok" : "waiting") : "";
-        const extras = [card.stack ? `stack ${card.stack}` : "", card.step ? `step ${card.step}` : "", card.link ? `link ${card.link}` : "", card.collapsed ? "collapsed" : "", card.fixed ? "fixed" : "", status];
+        const extras = [card.stack ? `stack ${card.stack}` : "", groupOf(page, card.id) ? `group ${groupOf(page, card.id)}` : "", card.step ? `step ${card.step}` : "", card.link ? `link ${card.link}` : "", card.collapsed ? "collapsed" : "", card.fixed ? "fixed" : "", status];
         const label = (card.title || card.button || (card.source ? basename(card.source) : card.text?.split("\n")[0]) || card.cite || card.embed || "").slice(0, 60);
         lines.push(`  ${card.id.padEnd(18)} ${kind.padEnd(7)} ${`${card.x},${card.y} ${card.w}x${footprint(card)}`.padEnd(20)} ${extras.filter(Boolean).join("  ")}  "${label}"`);
       }
+      for (const [id, members] of Object.entries(page.groups ?? {})) lines.push(`  group ${id}: ${members.cards.join(", ")}${members.title ? ` "${members.title}"` : ""}`);
       for (const [id, arrow] of Object.entries(page.arrows ?? {})) lines.push(`  arrow ${id}: ${arrow.from} -> ${arrow.to}${arrow.label ? ` "${arrow.label}"` : ""}`);
     }
     return `${lines.join("\n")}\n`;
@@ -614,6 +639,32 @@ export class BoardApp {
       for (const name of names) this.layoutStack(page!, name);
       this.emit({ type: "board" });
       return { columns: names.map((name) => ({ stack: name, cards: this.stackMembers(page!, name).map((c) => c.id) })) };
+    });
+    this.routes.on("POST", "/api/pages/([^/]+)/groups", ([page], body) => {
+      const cards = Array.isArray(body.cards) ? body.cards.map(String) : [];
+      const taken = new Set(Object.keys(this.store.page(page!).groups ?? {}));
+      let name = typeof body.id === "string" ? body.id : "";
+      for (let n = 1; !name; n++) if (!taken.has(`group-${n}`)) name = `group-${n}`;
+      const updated = this.store.addGroup(page!, name, cards, typeof body.title === "string" ? body.title : undefined);
+      this.emit({ type: "board" });
+      return { id: name, groups: updated.groups ?? {} };
+    });
+    this.routes.on("PUT", "/api/pages/([^/]+)/groups", ([page], body) => {
+      const groups = (body.groups && typeof body.groups === "object" ? body.groups : {}) as Record<string, Group>;
+      const updated = this.store.setGroups(page!, groups);
+      this.emit({ type: "board" });
+      return { groups: updated.groups ?? {} };
+    });
+    this.routes.on("DELETE", "/api/pages/([^/]+)/groups/([^/]+)", ([page, name]) => {
+      const updated = this.store.removeGroup(page!, name!);
+      this.emit({ type: "board" });
+      return { removed: name, groups: updated.groups ?? {} };
+    });
+    this.routes.on("POST", "/api/pages/([^/]+)/groups/([^/]+)/move", ([page, name], body) => {
+      if (typeof body.x !== "number" || typeof body.y !== "number") throw new Refused("a group move gives the top-left corner as x and y", `tabula group move ${name} --x X --y Y`);
+      const moved = this.moveGroup(page!, name!, body.x, body.y);
+      this.emit({ type: "board" });
+      return { group: name, moved: moved.map((c) => ({ id: c.id, x: c.x, y: c.y })) };
     });
     this.routes.on("POST", "/api/pages/([^/]+)/arrows", ([page], body) => {
       const from = text(body.from, "from", "tabula arrow add <from card> <to card>");
