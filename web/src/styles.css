@@ -249,7 +249,7 @@ button { font: inherit; color: inherit; }
 .column-chevron { color: var(--ink-faint); transition: transform var(--dur-fast) var(--ease); }
 .column-head[aria-expanded="true"] .column-chevron { transform: rotate(90deg); }
 /* The comment input, shared by the canvas composer, the page comment bar and the reply bar. */
-.comment-input { display: flex; align-items: flex-end; gap: 6px; padding: 5px 5px 5px 14px; border: 1px solid var(--line); border-radius: 9999px; background: var(--raised); transition: border-color var(--dur-fast) var(--ease); }
+.comment-input { display: flex; align-items: flex-end; gap: 6px; padding: 5px 5px 5px 14px; border: 1px solid var(--line); border-radius: 20px; background: var(--raised); transition: border-color var(--dur-fast) var(--ease); }
 .comment-input:focus-within { border-color: var(--line-strong); }
 .comment-input textarea { flex: 1; min-width: 0; box-sizing: border-box; min-height: 28px; padding: 4px 0; border: 0; outline: 0; resize: none; background: transparent; font: inherit; line-height: 20px; color: var(--ink); caret-color: var(--ink); overflow-y: auto; }
 .comment-input textarea::placeholder { color: var(--ink-faint); }
