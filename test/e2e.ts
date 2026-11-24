@@ -589,6 +589,9 @@ try {
   check("threads lay out side by side: the second starts one thread width and a gap to the right", cardAt("thr", "tc").x === 348 && cardAt("thr", "tc").y === 44 && cardAt("thr", "td").x === 0 && cardAt("thr", "td").y === 228, JSON.stringify([cardAt("thr", "tc"), cardAt("thr", "td")]));
   const tree = tabula("outline", "--page", "thr");
   check("tabula outline shows thread, group and card", tree.includes('thread t1 "One"') && tree.includes("    group g1") && tree.includes("      ta ") && tree.includes("    td "), tree);
+  tabula("text", "add", "late", "--page", "thr", "--text", "late", "--x", "900", "--y", "900", "--w", "300", "--h", "60");
+  check("a card added to a threaded page without a place is adopted at the foot of the last thread", order("thr") === "t1:g1+td t2:tc+late" && cardAt("thr", "late").x === 348 && cardAt("thr", "late").y === 128, order("thr") + " " + JSON.stringify(cardAt("thr", "late")));
+  tabula("card", "rm", "late", "--page", "thr");
   const refusedMove = spawnSync(TABULA, ["card", "set", "td", "--x", "5", "--page", "thr", "--board", board], { encoding: "utf8" });
   check("a laid-out card's x is refused with the command that moves it", refusedMove.status === 2 && refusedMove.stderr.includes("--thread"), refusedMove.stderr.trim());
   tabula("card", "set", "ta", "--h", "200", "--page", "thr");
