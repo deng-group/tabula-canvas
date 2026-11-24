@@ -266,7 +266,7 @@ export function Panel({ editor }: { editor: Editor }) {
   };
   return (
     <>
-      {READ_ONLY ? null : (
+      {READ_ONLY || !open ? null : (
         <button className={open ? "panel-lock" : "panel-lock shut"} aria-label="Read only" aria-pressed={locked} onClick={() => setViewOnly(!locked)}>
           {locked ? <Lock size={16} strokeWidth={1.75} /> : <LockOpen size={16} strokeWidth={1.75} />}
         </button>

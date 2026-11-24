@@ -155,7 +155,7 @@ button { font: inherit; color: inherit; }
 .rail-toggle.shut:hover, .panel-toggle.shut:hover, .panel-copy.shut:hover, .panel-lock.shut:hover { background: var(--raised); }
 .rail-head { display: flex; align-items: center; gap: var(--corner-gap); min-height: calc(var(--corner-btn) + 2 * var(--header-pad)); padding: var(--header-pad) var(--header-pad) var(--header-pad) calc(var(--header-pad) + var(--corner-btn) + var(--corner-gap)); box-sizing: border-box; }
 .rail-head .icon-button, .panel-head .icon-button { width: var(--corner-btn); height: var(--corner-btn); border-radius: var(--radius-xl); }
-.rail-title { margin: 0; padding: 6px 18px 14px; font-size: 16px; font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; color: var(--ink); overflow-wrap: anywhere; }
+.rail-title { margin: 0; padding: 6px 18px 14px; font-size: 16px; font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rail-home { flex: none; }
 .panel-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; letter-spacing: -0.01em; color: var(--ink); }
 .rail-section { display: flex; flex-direction: column; gap: 2px; padding: 4px 8px 12px; overflow-y: auto; }

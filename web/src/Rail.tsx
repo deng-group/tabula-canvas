@@ -10,7 +10,7 @@ import { arrayMove, SortableContext, useSortable, verticalListSortingStrategy } 
 import { CSS } from "@dnd-kit/utilities";
 import { useEffect, useRef, useState } from "react";
 import { useValue, type Editor } from "tldraw";
-import { addControl, addPage, board, deletePage, movePage, READ_ONLY, renamePage, say, values, copyPageReference, viewOnly } from "./model";
+import { addControl, addPage, board, copyText, deletePage, movePage, READ_ONLY, renamePage, say, TOKEN, values, copyPageReference, viewOnly } from "./model";
 
 const SLIDE = { duration: 200, easing: "cubic-bezier(0.16, 1, 0.3, 1)" };
 
@@ -168,10 +168,19 @@ export function Rail({ editor }: { editor: Editor }) {
           <button className="icon-button rail-home" aria-label="Back to the workspace home" onClick={() => location.assign("/")}>
             <House size={16} strokeWidth={1.75} />
           </button>
+          <button
+            className="icon-button rail-home"
+            aria-label="Copy board id"
+            onClick={() => {
+              void copyText(TOKEN ?? "");
+              say(`Copied the board id ${TOKEN}`);
+            }}
+          >
+            <Copy size={16} strokeWidth={1.75} />
+          </button>
         </header>
         <h1 className="rail-title">{loaded?.title}</h1>
         <div className="rail-section">
-          <div className="rail-label">Pages</div>
           <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={drop}>
             <SortableContext items={ids} strategy={verticalListSortingStrategy}>
               {ids.map((pid) => {
