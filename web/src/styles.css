@@ -419,7 +419,8 @@ button { font: inherit; color: inherit; }
 .rail-row-wrap { position: relative; display: flex; align-items: center; border-radius: 8px; touch-action: none; }
 .rail-row-wrap.lifted { z-index: 2; background: var(--raised); box-shadow: var(--glass-lift); cursor: grabbing; }
 .rail-row-wrap.lifted .rail-row { cursor: grabbing; color: var(--ink); }
-.rail-row-wrap .rail-row { padding-right: 90px; }
+.rail-row-wrap .rail-row { padding-right: 10px; }
+.rail-row-wrap:hover .rail-row, .rail-row-wrap:has(.icon-button:focus-visible) .rail-row, .rail-row-wrap:has(.confirm) .rail-row { padding-right: 90px; }
 .rail-row-edit { position: absolute; right: 60px; opacity: 0; color: var(--ink-faint); }
 .rail-row-wrap:hover .rail-row-edit, .rail-row-edit:focus-visible { opacity: 1; }
 .rail-row-edit:hover { color: var(--ink); background: var(--whisper); }
