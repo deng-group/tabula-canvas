@@ -868,6 +868,36 @@ try {
   await glp.waitForTimeout(1500);
   check("after panning, the cards now on screen show posters", (await glp.locator("[data-card=gl-41] .card-poster").count()) === 1 && (await glp.evaluate(() => { const img = document.querySelector<HTMLImageElement>("[data-card=gl-41] .card-poster"); return !!img && img.complete && img.naturalWidth > 0; })));
   check("after panning, the cards left behind drop theirs", (await glp.locator("[data-card=gl-0] .card-poster, [data-card=gl-0] iframe").count()) === 0);
+  // A frame that keeps no buffer of its own and answers no snapshot: red inside the board, blue when the server renders it alone for its poster.
+  writeFileSync(join(dir, "gl-quiet.html"), "<body style=\"margin:0\"><canvas id=\"c\" width=\"600\" height=\"374\" style=\"width:100%;height:100%;display:block\"></canvas><script>\nvar c = document.getElementById(\"c\");\nvar gl = c.getContext(\"webgl\");\nvar framed = window.parent !== window;\nif (gl) { gl.clearColor(framed ? 0.86 : 0.16, 0.16, framed ? 0.16 : 0.86, 1); gl.clear(gl.COLOR_BUFFER_BIT); }\n</script></body>");
+  tabula("card", "add", "gl-quiet", "--page", "gl", "--html", join(dir, "gl-quiet.html"), "--x", "0", "--y", "2000", "--w", "600", "--h", "400", "--fixed");
+  await glp.waitForTimeout(800);
+  await glCamera(100, -1900);
+  await glp.waitForTimeout(800);
+  const quietAt = (await glp.locator("[data-card=gl-quiet] .card-body").boundingBox())!;
+  await glp.mouse.move(quietAt.x + 100, quietAt.y + 100);
+  await glp.locator("[data-card=gl-quiet] iframe").waitFor({ timeout: 5_000 });
+  await glp.mouse.move(1350, 780);
+  await glp.waitForTimeout(3000);
+  check("a large card in view stays live after the pointer leaves it", (await glp.locator("[data-card=gl-quiet] iframe").count()) === 1);
+  await glCamera(100, -6000);
+  await glp.waitForFunction(() => document.querySelectorAll("[data-card=gl-quiet] iframe").length === 0, null, { timeout: 6_000 });
+  await glp.evaluate(() => (window as unknown as { __TABULA_EDITOR__: { setCamera(c: { x: number; y: number; z: number }, o: object): void } }).__TABULA_EDITOR__.setCamera({ x: 400, y: -900, z: 0.4 }, { immediate: true }));
+  await glp.waitForTimeout(1200);
+  const quietPoster = (await glp.locator("[data-card=gl-quiet] .card-poster").getAttribute("src")) ?? "";
+  const quietPixel = await glp.evaluate(async (data) => {
+    const image = new Image();
+    image.src = data;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const context = canvas.getContext("2d")!;
+    context.drawImage(image, 0, 0);
+    return [...context.getImageData(20, 20, 1, 1).data.slice(0, 3)];
+  }, quietPoster);
+  check("a card put to sleep takes a picture of its live view as its poster", quietPoster.startsWith("data:image/png") && redder(quietPixel), `${quietPoster.slice(0, 30)} ${JSON.stringify(quietPixel)}`);
+  check("a large card out of view goes back to its poster", (await glp.locator("[data-card=gl-quiet] iframe").count()) === 0);
   await glCamera(-1500, -1000);
   await glp.getByRole("button", { name: "Fit all cards" }).click();
   await glp.waitForTimeout(1500);

@@ -208,6 +208,10 @@ const IDLE_AFTER_TOUCH = 1500;
 const IDLE_AFTER_MEASURE = 400;
 const MEASURE_STEADY = 600;
 const SNAPSHOT_WAIT = 250;
+const SEEN_SHARE_OF_CARD = 0.5;
+const SCREEN_SHARE_KEPT_LIVE = 0.1;
+const SNAPSHOT_DENSITY_MAX = 2;
+const LAST_VIEW_EVERY = 1000;
 
 /** Frames whose height has been measured in this page, by card and address, so an untouched card is mounted for that once only. */
 const measured = new Set<string>();
@@ -233,10 +237,74 @@ function askSnapshot(frame: HTMLIFrameElement | null): Promise<string | null> {
   });
 }
 
+/** Whether a canvas holds a drawn picture: a WebGPU canvas or a WebGL one that dropped its buffer reads back empty. */
+function drawnOn(canvas: HTMLCanvasElement): boolean {
+  const probe = document.createElement("canvas");
+  probe.width = 8;
+  probe.height = 8;
+  const pen = probe.getContext("2d", { willReadFrequently: true })!;
+  pen.drawImage(canvas, 0, 0, 8, 8);
+  const pixels = pen.getImageData(0, 0, 8, 8).data;
+  for (let i = 3; i < pixels.length; i += 4) if (pixels[i]! > 0) return true;
+  return false;
+}
+
+/**
+ * The frame's view as it is now, for the poster of a card put to sleep (taken every second while it is live, since a
+ * card that has left the screen is no longer drawn): the card's current poster underneath, and every
+ * drawn canvas of the frame (and of its shadow roots and same-site frames) copied over it at its place. Null when the frame is from
+ * another site or no canvas could be read.
+ */
+function captureFrame(frame: HTMLIFrameElement | null, under: HTMLImageElement | null): HTMLCanvasElement | null {
+  if (!frame) return null;
+  try {
+    const width = frame.clientWidth;
+    const height = frame.clientHeight;
+    const top = frame.contentDocument;
+    if (!top || !width || !height) return null;
+    const density = Math.min(SNAPSHOT_DENSITY_MAX, devicePixelRatio || 1);
+    const picture = document.createElement("canvas");
+    picture.width = Math.round(width * density);
+    picture.height = Math.round(height * density);
+    const pen = picture.getContext("2d")!;
+    pen.scale(density, density);
+    if (under?.complete && under.naturalWidth > 0) pen.drawImage(under, 0, 0, width, height);
+    let copied = 0;
+    const roots: { root: Document | ShadowRoot; x: number; y: number }[] = [{ root: top, x: 0, y: 0 }];
+    while (roots.length) {
+      const { root, x, y } = roots.shift()!;
+      for (const element of root.querySelectorAll("*")) {
+        if (element.shadowRoot) roots.push({ root: element.shadowRoot, x, y });
+        if (element.tagName === "IFRAME") {
+          try {
+            const inner = (element as HTMLIFrameElement).contentDocument;
+            const box = element.getBoundingClientRect();
+            if (inner) roots.push({ root: inner, x: x + box.left, y: y + box.top });
+          } catch {
+            continue;
+          }
+        }
+        if (element.tagName !== "CANVAS") continue;
+        const canvas = element as HTMLCanvasElement;
+        const box = canvas.getBoundingClientRect();
+        if (box.width < 1 || box.height < 1 || !canvas.width || !canvas.height || !drawnOn(canvas)) continue;
+        pen.drawImage(canvas, x + box.left, y + box.top, box.width, box.height);
+        copied += 1;
+      }
+    }
+    return copied ? picture : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * An HTML card's frame, live only while it is worth a WebGL context and a page's worth of memory: on screen (plus half
  * a viewport around it), big enough on screen to be read, and touched (the pointer over the card, or clicked into). The
- * rest of the time the server's poster PNG of the card stands in at the same size and place. A settling
+ * rest of the time a poster stands in at the same size and place: the server's PNG of the card, or, once the frame has
+ * been live, a picture of the frame's own view taken as it was put to sleep (its answer to {board: "snapshot"}, else
+ * its canvases copied over the poster). A live frame stays live without being touched while at least half of it is
+ * in view and that part fills a tenth of the screen. A settling
  * browser keeps every frame live, a shot every frame near its region.
  */
 function PosterFrame({ src, card, onHeight }: { src: string; card: Card; onHeight: (h: number) => void }) {
@@ -251,6 +319,16 @@ function PosterFrame({ src, card, onHeight }: { src: string; card: Card; onHeigh
   const [mounted, setMounted] = useState(SETTLE);
   const [loaded, setLoaded] = useState(false);
   const [broken, setBroken] = useState(false);
+  const lastView = useRef<HTMLCanvasElement | null>(null);
+  const liveFrame = () => host.current?.querySelector<HTMLIFrameElement>("iframe.card-frame:not(.incoming)") ?? null;
+  const posterShown = () => host.current?.querySelector<HTMLImageElement>("img.card-poster") ?? null;
+  useEffect(() => {
+    if (!mounted) return;
+    const timer = setInterval(() => {
+      lastView.current = captureFrame(liveFrame(), posterShown()) ?? lastView.current;
+    }, LAST_VIEW_EVERY);
+    return () => clearInterval(timer);
+  }, [mounted]);
   const active = useValue("active", () => activeCard.get() === key, [key]);
   const near = useValue(
     "near the viewport",
@@ -265,6 +343,19 @@ function PosterFrame({ src, card, onHeight }: { src: string; card: Card; onHeigh
     [card.page, card.id],
   );
   const small = useValue("small on screen", () => card.w * editor.getZoomLevel() < SMALL_ON_SCREEN, [card.w]);
+  const prominent = useValue(
+    "large and in view",
+    () => {
+      const bounds = editor.getShapePageBounds(shapeIdOf(card.page, card.id));
+      const view = editor.getViewportPageBounds();
+      if (!bounds) return false;
+      const seenW = Math.max(0, Math.min(bounds.maxX, view.maxX) - Math.max(bounds.minX, view.minX));
+      const seenH = Math.max(0, Math.min(bounds.maxY, view.maxY) - Math.max(bounds.minY, view.minY));
+      const seen = seenW * seenH;
+      return seen >= bounds.w * bounds.h * SEEN_SHARE_OF_CARD && seen >= view.w * view.h * SCREEN_SHARE_KEPT_LIVE;
+    },
+    [card.page, card.id],
+  );
   useEffect(() => {
     const element = host.current?.closest(".card") ?? host.current;
     if (!element) return;
@@ -287,12 +378,15 @@ function PosterFrame({ src, card, onHeight }: { src: string; card: Card; onHeigh
       const timer = setTimeout(() => setMounted(true), forcedLive || active || unmeasured || broken ? 0 : HOVER_DELAY);
       return () => clearTimeout(timer);
     }
-    if (!mounted) return;
+    if (!mounted || prominent) return;
     const leaving = !near || small;
     const timer = setTimeout(
       () => {
-        const frame = host.current?.querySelector<HTMLIFrameElement>("iframe.card-frame:not(.incoming)") ?? null;
-        void askSnapshot(frame).then((png) => {
+        const frame = liveFrame();
+        const view = captureFrame(frame, posterShown()) ?? lastView.current;
+        void askSnapshot(frame).then((answered) => {
+          const png = answered ?? view?.toDataURL("image/png");
+          lastView.current = null;
           if (png) snapshots.set(key, { src, png });
           touched.current = false;
           setLoaded(false);
@@ -302,7 +396,7 @@ function PosterFrame({ src, card, onHeight }: { src: string; card: Card; onHeigh
       leaving ? 0 : touched.current ? IDLE_AFTER_TOUCH : IDLE_AFTER_MEASURE,
     );
     return () => clearTimeout(timer);
-  }, [wanted, mounted, near, small, active, unmeasured, broken]);
+  }, [wanted, mounted, near, small, prominent, active, unmeasured, broken]);
   const kept = snapshots.get(key);
   const picture = kept?.src === src ? kept.png : `${BASE}/posters/${card.page}/${card.id}.png?v=${encodeURIComponent(src)}-${card.w}x${card.h}`;
   const showPoster = !forcedLive && !broken;
