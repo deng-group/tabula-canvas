@@ -32,6 +32,7 @@ import {
   setValue,
   shapeIdOf,
   TAB,
+  threadIdOf,
   TOKEN,
   uploadFile,
   type Board,
@@ -42,7 +43,11 @@ import { Panel } from "./Panel";
 import { Rail } from "./Rail";
 import { SearchDialog } from "./Search";
 import { fitCards, TextPlacer, Toolbar } from "./Toolbar";
-import { pushUndo } from "./undo";
+import { keepGroupsSelected } from "./groups";
+import { asServer, unlocked } from "./remote";
+import { startThreadDrag, wholeItemSelected } from "./threads";
+import { THREAD, ThreadShapeUtil, type ThreadShape } from "./ThreadShape";
+import { pushUndo, together, type Step } from "./undo";
 
 export { pageIdOf, shapeIdOf };
 
@@ -73,7 +78,7 @@ function Notice() {
   );
 }
 
-const shapeUtils = [CardShapeUtil];
+const shapeUtils = [CardShapeUtil, ThreadShapeUtil];
 
 /** tldraw's unlicensed watermark button carries a native title tooltip; the board has no native tooltips, so strip it. */
 function stripTldrawTitles(editor: Editor): () => void {
@@ -92,17 +97,6 @@ const query = new URLSearchParams(location.search);
 export const SHOT_PAGE = query.get("shot");
 const SHOT_REGION = query.get("region")?.split(",").map(Number) ?? null;
 const VIEW_KEY = `tabula.view.${TOKEN}`;
-
-/** The server's own changes go in on the read-only address too, where tldraw otherwise refuses every change. */
-function unlocked(editor: Editor, change: () => void): void {
-  if (!editor.getInstanceState().isReadonly) return change();
-  editor.updateInstanceState({ isReadonly: false });
-  try {
-    change();
-  } finally {
-    editor.updateInstanceState({ isReadonly: true });
-  }
-}
 
 /** Make tldraw's pages, cards and arrows match the board, without recording any of it as the user's change. */
 function mirror(editor: Editor, loaded: Board): void {
@@ -132,6 +126,11 @@ function mirrorUnlocked(editor: Editor, loaded: Board): void {
         if (card.section) sections.push(id);
       }
       if (sections.length) editor.sendToBack(sections);
+      for (const header of page.layout?.threads ?? []) {
+        const id = threadIdOf(page.id, header.id);
+        wanted.add(id);
+        placeThread(editor, page.id, header, id);
+      }
       for (const [name, arrow] of Object.entries(page.arrows ?? {})) {
         const id = arrowIdOf(page.id, name);
         const from = shapeIdOf(page.id, arrow.from);
@@ -157,9 +156,11 @@ function mirrorUnlocked(editor: Editor, loaded: Board): void {
   );
 }
 
-/** A change that came from the server: marked remote, so the sync handlers neither send it back nor block it. */
-function asServer(editor: Editor, change: () => void): void {
-  unlocked(editor, () => editor.store.mergeRemoteChanges(() => editor.run(change, { history: "ignore", ignoreShapeLock: true })));
+function placeThread(editor: Editor, page: string, header: { id: string; title: string; x: number; y: number; w: number }, id: TLShapeId): void {
+  const existing = editor.getShape<ThreadShape>(id);
+  const props = { w: header.w, h: 32, page, thread: header.id, title: header.title };
+  if (!existing) editor.createShape<ThreadShape>({ id, type: THREAD, parentId: pageIdOf(page), x: header.x, y: header.y, props });
+  else if (existing.x !== header.x || existing.y !== header.y || existing.props.w !== props.w || existing.props.title !== props.title) editor.updateShape<ThreadShape>({ id, type: THREAD, x: header.x, y: header.y, props });
 }
 
 function placeCard(editor: Editor, card: Card, id: TLShapeId): void {
@@ -220,10 +221,18 @@ function alignWhileDragging(editor: Editor): void {
 function keepCardsInSync(editor: Editor): () => void {
   const pending = new Map<string, ReturnType<typeof setTimeout>>();
   const startedAt = new Map<string, { x: number; y: number; w: number; h: number }>();
+  const settled: Step[] = [];
+  let flush: ReturnType<typeof setTimeout> | undefined;
+  const keep = (step: Step) => {
+    settled.push(step);
+    clearTimeout(flush);
+    flush = setTimeout(() => pushUndo(together(settled.splice(0))), 40);
+  };
   const stopChanges = editor.sideEffects.registerAfterChangeHandler("shape", (before, after, source) => {
     if (source !== "user" || after.type !== CARD) return;
     const shape = after as CardShape;
     const old = before as CardShape;
+    if (old.props.w === shape.props.w && old.props.h === shape.props.h && wholeItemSelected(editor, shape)) return;
     if (!startedAt.has(shape.id)) startedAt.set(shape.id, { x: Math.round(old.x), y: Math.round(old.y), w: Math.round(old.props.w), h: Math.round(old.props.h) });
     clearTimeout(pending.get(shape.id));
     pending.set(
@@ -237,7 +246,7 @@ function keepCardsInSync(editor: Editor): () => void {
         const card = board.get()?.pages.find((p) => p.id === latest.props.page)?.cards.find((c) => c.id === latest.props.card);
         const send = (to: typeof box) => (card?.collapsed ? { x: to.x, y: to.y, w: to.w } : to);
         void saveCard(latest.props.page, latest.props.card, send(box));
-        pushUndo({ undo: () => void saveCard(latest.props.page, latest.props.card, { ...send(start), from: "undo" }), redo: () => void saveCard(latest.props.page, latest.props.card, { ...send(box), from: "undo" }) });
+        keep({ undo: () => void saveCard(latest.props.page, latest.props.card, { ...send(start), from: "undo" }), redo: () => void saveCard(latest.props.page, latest.props.card, { ...send(box), from: "undo" }) });
       }, 250),
     );
   });
@@ -248,7 +257,7 @@ function keepCardsInSync(editor: Editor): () => void {
     if (!known) queueMicrotask(() => editor.store.mergeRemoteChanges(() => editor.deleteShape(shape.id)));
   });
   const stopDeletes = editor.sideEffects.registerBeforeDeleteHandler("shape", (shape, source) => {
-    if (source === "user" && (shape.type === CARD || shape.type === "arrow")) return false;
+    if (source === "user" && (shape.type === CARD || shape.type === THREAD || shape.type === "arrow")) return false;
   });
   return () => {
     stopChanges();
@@ -447,7 +456,7 @@ export function App() {
     let stopped = false;
     if (READ_ONLY) editor.updateInstanceState({ isReadonly: true });
     alignWhileDragging(editor);
-    const stops = [settleZoomVariable(editor), keepCardsInSync(editor), listen(editor), releaseActiveCard(), wheelAlwaysMovesBoard(editor), stripTldrawTitles(editor), ...(READ_ONLY ? [] : [takeContent(editor)])];
+    const stops = [settleZoomVariable(editor), keepCardsInSync(editor), keepGroupsSelected(editor), startThreadDrag(editor, () => void loadBoard().then((loaded) => mirror(editor, loaded))), listen(editor), releaseActiveCard(), wheelAlwaysMovesBoard(editor), stripTldrawTitles(editor), ...(READ_ONLY ? [] : [takeContent(editor)])];
     void loadBoard().then((loaded) => {
       if (stopped) return;
       mirror(editor, loaded);

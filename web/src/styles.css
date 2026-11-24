@@ -159,7 +159,13 @@ button { font: inherit; color: inherit; }
 .rail-home { flex: none; }
 .panel-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; letter-spacing: -0.01em; color: var(--ink); }
 .rail-section { display: flex; flex-direction: column; gap: 2px; padding: 4px 8px 12px; overflow-y: auto; }
-.rail-title + .rail-section { padding-top: 0; }
+.rail-title-row + .rail-section { padding-top: 0; }
+.rail-title-row { position: relative; display: flex; align-items: center; }
+.rail-title-row .rail-title { flex: 1; min-width: 0; }
+.rail-title-edit { position: absolute; right: 10px; top: 4px; opacity: 0; color: var(--ink-faint); }
+.rail-title-row:hover .rail-title-edit, .rail-title-edit:focus-visible { opacity: 1; }
+.rail-title-edit:hover { color: var(--ink); background: var(--whisper); }
+.rail-title-input { margin: 0 8px 14px; font-size: 16px; font-weight: 600; }
 .rail-label { font-size: 12px; font-weight: 600; color: var(--ink); padding: 6px 10px 6px; }
 .rail-row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: var(--ink-muted); cursor: pointer; text-align: left; }
 .rail-row:hover { background: var(--whisper); color: var(--ink); }
@@ -410,7 +416,10 @@ button { font: inherit; color: inherit; }
 .rail-row-wrap { position: relative; display: flex; align-items: center; border-radius: 8px; touch-action: none; }
 .rail-row-wrap.lifted { z-index: 2; background: var(--raised); box-shadow: var(--glass-lift); cursor: grabbing; }
 .rail-row-wrap.lifted .rail-row { cursor: grabbing; color: var(--ink); }
-.rail-row-wrap .rail-row { padding-right: 62px; }
+.rail-row-wrap .rail-row { padding-right: 90px; }
+.rail-row-edit { position: absolute; right: 60px; opacity: 0; color: var(--ink-faint); }
+.rail-row-wrap:hover .rail-row-edit, .rail-row-edit:focus-visible { opacity: 1; }
+.rail-row-edit:hover { color: var(--ink); background: var(--whisper); }
 .rail-row-copy { position: absolute; right: 32px; opacity: 0; color: var(--ink-faint); }
 .rail-row-delete { position: absolute; right: 4px; opacity: 0; color: var(--ink-faint); }
 .rail-row-wrap:hover .rail-row-copy, .rail-row-copy:focus-visible,
@@ -482,6 +491,10 @@ ol.references .csl-bib-body, ol.references .csl-entry { display: inline; }
 .search-hit-title { font-weight: 500; }
 .search-hit-where { font-size: 11px; color: var(--ink-muted); }
 .search-hit-text { font-size: 12px; color: var(--ink-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* A thread's header: its title above the column, quiet, with a hairline under it. */
+.thread-header { display: flex; align-items: flex-end; box-sizing: border-box; padding: 0 2px 6px; border-bottom: 1px solid var(--line); cursor: grab; }
+.thread-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; letter-spacing: -0.01em; color: var(--ink); }
 
 /* Steps and the selection bar. */
 .story { display: flex; align-items: center; gap: 2px; }

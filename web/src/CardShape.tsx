@@ -20,6 +20,7 @@ import { ChartView } from "./Chart";
 import { Control } from "./Controls";
 import { MarkdownView, MathText } from "./Markdown";
 import { activeCard, addCard, searching, BASE, board, cardKey, figureNumber, cardStates, citations, fitCard, openPopouts, PREFIX, preview, READ_ONLY, reportOverflow, saveCard, values, type Card, type CardOutput, type Citation, type Preview } from "./model";
+import { enterGroup } from "./groups";
 import { followLink } from "./navigate";
 import { pushUndo } from "./undo";
 
@@ -39,6 +40,9 @@ export const COLLAPSED_H = 28;
 const SHOT = new URLSearchParams(location.search).has("shot");
 const SETTLE = new URLSearchParams(location.search).has("settle");
 const measuring = !READ_ONLY && (!SHOT || SETTLE);
+
+/** While the server measures every card headless (`tabula settle`), nothing is culled, so a card far off the screen is measured too. */
+export const SETTLING = SETTLE;
 
 const findCard = (page: string, id: string): Card | undefined => board.get()?.pages.find((p) => p.id === page)?.cards.find((c) => c.id === id);
 
@@ -592,6 +596,14 @@ export class CardShapeUtil extends BaseBoxShapeUtil<CardShape> {
   override canEdit(shape: CardShape) {
     const card = findCard(shape.props.page, shape.props.card);
     return !READ_ONLY && card?.text !== undefined && !card.source;
+  }
+
+  override onDoubleClick(shape: CardShape) {
+    if (enterGroup(this.editor, shape)) return { id: shape.id, type: CARD as typeof CARD };
+  }
+
+  override canCull() {
+    return !SETTLING;
   }
 
   override canBind() {

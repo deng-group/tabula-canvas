@@ -19,10 +19,13 @@ import {
   type BoardFile,
   type Card,
   type CardFile,
+  type Group,
   type Page,
+  type Thread,
   type PageFile,
   type Variable,
 } from "../core/board.js";
+import { reflowThreads, slotOf, withItemAt, withThreadAt } from "../core/layout.js";
 
 export function writeAtomic(path: string, text: string | Uint8Array): void {
   const temporary = `${path}.${process.pid}.tmp`;
@@ -40,6 +43,17 @@ function readJson(path: string): unknown {
 
 function checkId(kind: string, id: string): void {
   if (!ID.test(id)) throw new Refused(`${kind} id ${JSON.stringify(id)} is not lowercase letters, digits, _ or -`, `choose an id like ${kind}-1`);
+}
+
+/** The groups without the given cards; a group left with fewer than two cards dissolves. */
+function withoutCards(groups: Record<string, Group>, cardIds: string[]): Record<string, Group> {
+  const kept: Record<string, Group> = {};
+  for (const [name, group] of Object.entries(groups)) {
+    const members: string[] = [];
+    for (const id of group.cards) if (!cardIds.includes(id)) members.push(id);
+    if (members.length >= 2) kept[name] = { ...group, cards: members };
+  }
+  return kept;
 }
 
 export class BoardStore {
@@ -266,8 +280,14 @@ export class BoardStore {
     const page = this.page(pageId);
     if (page.arrows) {
       for (const [id, arrow] of Object.entries(page.arrows)) if (arrow.from === cardId || arrow.to === cardId) delete page.arrows[id];
-      this.writePage(page);
     }
+    if (page.groups) {
+      const groups = withoutCards(page.groups, [cardId]);
+      if (page.threads) page.threads = reflowThreads(page.threads, page.groups, groups);
+      page.groups = groups;
+    }
+    if (page.threads) page.threads = page.threads.map((t) => ({ ...t, groups: t.groups.filter((g) => g !== cardId) }));
+    this.writePage(page);
     return kept;
   }
 
@@ -296,10 +316,139 @@ export class BoardStore {
     return card;
   }
 
-  /** Change a page's arrows or stacks. */
-  updatePage(pageId: string, patch: Partial<Pick<Page, "arrows" | "stacks">>): Page {
+  /** Put the cards in one group named `name`, taking them out of the groups they were in; a group left with fewer than two cards dissolves. */
+  addGroup(pageId: string, name: string, cardIds: string[], title?: string): Page {
+    checkId("group", name);
+    const members = [...new Set(cardIds)];
+    if (members.length < 2) throw new Refused(`a group holds at least two cards; got ${members.length}`, `tabula group add ${name} <card,card,...> --page ${pageId}`);
+    for (const id of members) this.card(pageId, id);
+    const existing = this.page(pageId).groups ?? {};
+    const others = { ...existing };
+    delete others[name];
+    const kept = withoutCards(others, members);
+    const made: Group = { cards: members, ...(title ? { title } : {}) };
+    const groups: Record<string, Group> = {};
+    for (const key of name in existing ? Object.keys(existing) : [...Object.keys(kept), name]) {
+      if (key === name) groups[key] = made;
+      else if (kept[key]) groups[key] = kept[key]!;
+    }
+    return this.updatePage(pageId, { groups });
+  }
+
+  /** Dissolve a group; its cards stay. */
+  removeGroup(pageId: string, name: string): Page {
+    const groups = { ...(this.page(pageId).groups ?? {}) };
+    if (!groups[name]) throw new Refused(`page ${pageId} has no group ${name}`, "tabula outline  # lists the groups");
+    delete groups[name];
+    return this.updatePage(pageId, { groups });
+  }
+
+  /** Replace every group of a page at once (what undo and redo of a grouping do); the groups must hold existing cards, each in one group only. */
+  setGroups(pageId: string, groups: Record<string, Group>): Page {
+    const seen = new Set<string>();
+    for (const [name, group] of Object.entries(groups)) {
+      checkId("group", name);
+      if (group.cards.length < 2) throw new Refused(`group ${name} holds fewer than two cards`, `tabula group add ${name} <card,card,...> --page ${pageId}`);
+      for (const id of group.cards) {
+        this.card(pageId, id);
+        if (seen.has(id)) throw new Refused(`card ${id} is in two groups`, "a card is in at most one group");
+        seen.add(id);
+      }
+    }
+    return this.updatePage(pageId, { groups });
+  }
+
+  /** Add a thread after another thread (the first when `after` is null, the last when it is undefined). */
+  addThread(pageId: string, id: string, title: string, after?: string | null): Page {
+    checkId("thread", id);
     const page = this.page(pageId);
+    const threads = [...(page.threads ?? [])];
+    if (threads.some((t) => t.id === id)) throw new Refused(`page ${pageId} has a thread ${id}`, `tabula thread set ${id} --title "<title>" --page ${pageId}`);
+    const at = after === undefined ? threads.length : after === null ? 0 : this.threadIndex(pageId, after) + 1;
+    threads.splice(at, 0, { id, title, groups: [] });
+    return this.updatePage(pageId, { threads });
+  }
+
+  private threadIndex(pageId: string, id: string): number {
+    const found = (this.page(pageId).threads ?? []).findIndex((t) => t.id === id);
+    if (found < 0) throw new Refused(`page ${pageId} has no thread ${id}; threads are ${(this.page(pageId).threads ?? []).map((t) => t.id).join(", ") || "none yet"}`, `tabula thread add ${id} --title "<title>" --page ${pageId}`);
+    return found;
+  }
+
+  setThreadTitle(pageId: string, id: string, title: string): Page {
+    const threads = [...(this.page(pageId).threads ?? [])];
+    const at = this.threadIndex(pageId, id);
+    threads[at] = { ...threads[at]!, title };
+    return this.updatePage(pageId, { threads });
+  }
+
+  /** Take a thread away: its items go to the thread before it (the one after it when it is the first); the last thread's removal leaves the page unthreaded. */
+  removeThread(pageId: string, id: string): Page {
+    const threads = [...(this.page(pageId).threads ?? [])];
+    const at = this.threadIndex(pageId, id);
+    const [gone] = threads.splice(at, 1);
+    const heir = threads[at - 1] ?? threads[at];
+    if (heir) heir.groups = [...heir.groups, ...gone!.groups];
+    return this.updatePage(pageId, { threads });
+  }
+
+  /** Move a thread after another one, or first when `after` is null. */
+  moveThread(pageId: string, id: string, after: string | null): Page {
+    const threads = this.page(pageId).threads ?? [];
+    this.threadIndex(pageId, id);
+    const rest = threads.filter((t) => t.id !== id);
+    const at = after === null ? 0 : rest.findIndex((t) => t.id === after) + 1;
+    if (after !== null && at === 0) this.threadIndex(pageId, after);
+    return this.updatePage(pageId, { threads: withThreadAt(threads, id, at) });
+  }
+
+  /** Put an item (a group, or a card in no group) in a thread, after another item of it or last. */
+  placeItem(pageId: string, item: string, thread: string, after?: string | null, index?: number): Page {
+    const page = this.page(pageId);
+    if (!page.groups?.[item]) this.card(pageId, item);
+    const threads = page.threads ?? [];
+    const threadAt = this.threadIndex(pageId, thread);
+    if (index !== undefined) return this.updatePage(pageId, { threads: withItemAt(threads, item, threadAt, index) });
+    if (after === null) index = 0;
+    else if (after !== undefined) {
+      const rest = withItemAt(threads, item, threadAt)[threadAt]!.groups;
+      const found = rest.indexOf(after);
+      if (found < 0) throw new Refused(`thread ${thread} has no item ${after}`, "tabula outline  # lists each thread's groups and cards");
+      index = found + 1;
+    }
+    return this.updatePage(pageId, { threads: withItemAt(threads, item, threadAt, index) });
+  }
+
+  /** Where an item stands now: its thread's index and its index there. */
+  itemSlot(pageId: string, item: string): { thread: number; index: number } | null {
+    return slotOf(this.page(pageId).threads ?? [], item);
+  }
+
+  /** Replace the threads (what a plan and undo do); items must name groups or cards of the page. */
+  setThreads(pageId: string, threads: Thread[]): Page {
+    const page = this.page(pageId);
+    const seen = new Set<string>();
+    for (const thread of threads) {
+      checkId("thread", thread.id);
+      if (seen.has(thread.id)) throw new Refused(`thread ${thread.id} is listed twice`, "give each thread one id");
+      seen.add(thread.id);
+      for (const item of thread.groups) {
+        if (!page.groups?.[item]) this.card(pageId, item);
+      }
+    }
+    return this.updatePage(pageId, { threads });
+  }
+
+  /** Change a page's arrows, stacks, groups or threads. */
+  updatePage(pageId: string, patch: Partial<Pick<Page, "arrows" | "stacks" | "groups" | "threads" | "threadsAt">>): Page {
+    const page = this.page(pageId);
+    if ("groups" in patch && page.threads) page.threads = reflowThreads(page.threads, page.groups ?? {}, patch.groups ?? {});
     Object.assign(page, patch);
+    if (page.threads && !page.threads.length) {
+      delete page.threads;
+      delete page.threadsAt;
+    }
+    if (page.groups && !Object.keys(page.groups).length) delete page.groups;
     this.writePage(page);
     return page;
   }

@@ -5,8 +5,8 @@
  * narrows the rows by title or token; the sort, by last edit or by name, is remembered per browser. A board row's Move
  * and Archive show on hover or focus; Archived lists the archived boards, each with Unarchive.
  */
-import { Archive, ArchiveRestore, ArrowUp, ChevronRight, Folder, FolderInput, FolderPlus, LayoutDashboard, Plus, Search } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { Archive, ArchiveRestore, ArrowUp, ChevronRight, Folder, FolderInput, FolderPlus, LayoutDashboard, Pencil, Plus, Search } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 interface BoardRow {
   token: string;
@@ -73,6 +73,32 @@ function NameInput({ placeholder, label, onDone }: { placeholder: string; label:
   );
 }
 
+/** The board's title edited in its row: Enter or leaving saves, Escape cancels; an empty title goes to the server, which refuses it. */
+function TitleInput({ value, onDone }: { value: string; onDone: (value: string | null) => void }) {
+  const [draft, setDraft] = useState(value);
+  const finished = useRef(false);
+  const finish = (save: boolean) => {
+    if (finished.current) return;
+    finished.current = true;
+    onDone(save ? draft.trim() : null);
+  };
+  return (
+    <input
+      className="home-input"
+      autoFocus
+      aria-label="Board title"
+      value={draft}
+      onFocus={(e) => e.currentTarget.select()}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => finish(true)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") finish(true);
+        if (e.key === "Escape") finish(false);
+      }}
+    />
+  );
+}
+
 function MoveMenu({ board, projects, onMove }: { board: BoardRow; projects: Project[]; onMove: (project: string | null) => void }) {
   const [open, setOpen] = useState(false);
   useEffect(() => {
@@ -133,6 +159,7 @@ export function Home() {
   const [sort, setSort] = useState<Sort>(stored);
   const [archived, setArchived] = useState(false);
   const [making, setMaking] = useState<"board" | "project" | null>(null);
+  const [renaming, setRenaming] = useState<string | null>(null);
 
   const load = () => {
     void call<{ name: string; single: boolean }>("GET", "/api/workspace").then(setWorkspace, (e: Error) => setError(e.message));
@@ -162,6 +189,10 @@ export function Home() {
   const act = (work: Promise<unknown>) => {
     setError(null);
     work.then(load, (e: Error) => setError(e.message));
+  };
+  const rename = (token: string, value: string | null, was: string) => {
+    setRenaming(null);
+    if (value !== null && value !== was) act(call("PATCH", `/api/boards/${token}`, { title: value }));
   };
   const make = (kind: "board" | "project", value: string | null) => {
     setMaking(null);
@@ -280,16 +311,30 @@ export function Home() {
               </button>
             );
           })}
-          {boardRows.map((b) => (
-            <a key={b.token} className="listing-row" href={`/${b.token}/`}>
+          {boardRows.map((b) => {
+            const editing = renaming === b.token;
+            const Row = editing ? "div" : "a";
+            return (
+            <Row key={b.token} className="listing-row" {...(editing ? {} : { href: `/${b.token}/` })}>
               <LayoutDashboard size={16} strokeWidth={1.75} className="row-icon" />
               <span className="row-title">
-                {b.title}
+                {editing ? <TitleInput value={b.title} onDone={(value) => rename(b.token, value, b.title)} /> : b.title}
                 {q && b.project ? <span className="row-project">{projects.find((p) => p.slug === b.project)?.name ?? b.project}</span> : null}
               </span>
               <span className="row-meta">{b.pages}</span>
               <span className="row-meta">{age(b.editedAt)}</span>
               <span className="row-actions">
+                <button
+                  className="icon-button small"
+                  aria-label="Rename the board"
+                  data-tip="Rename"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setRenaming(b.token);
+                  }}
+                >
+                  <Pencil size={14} strokeWidth={1.75} />
+                </button>
                 {workspace && !workspace.single ? <MoveMenu board={b} projects={projects} onMove={(to) => act(call("POST", `/api/boards/${b.token}/move`, { project: to }))} /> : null}
                 <button
                   className="icon-button small"
@@ -304,8 +349,9 @@ export function Home() {
                 </button>
                 <span className="row-token">{b.token}</span>
               </span>
-            </a>
-          ))}
+            </Row>
+            );
+          })}
         </div>
       </div>
     </div>

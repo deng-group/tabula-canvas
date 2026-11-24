@@ -48,13 +48,27 @@ export type BoardFile = z.infer<typeof boardFile>;
 export const arrow = z.object({ from: id, to: id, label: z.string().optional() }).strict();
 export type Arrow = z.infer<typeof arrow>;
 
+/** A group: cards that are selected and moved together, as grouped objects in a slide editor. A card is in at most one group and a group holds at least two cards. */
+export const group = z.object({ cards: z.array(id).min(2), title: z.string().optional() }).strict();
+export type Group = z.infer<typeof group>;
+
+/** A thread: one column of a page, a topic or a subtopic. Its items run down the page in this order: a group id, or the id of a card in no group (a group of one). */
+export const thread = z.object({ id, title: z.string().default(""), groups: z.array(id).default([]) }).strict();
+export type Thread = z.infer<typeof thread>;
+
 export const pageFile = z
   .object({
     title: z.string().min(1),
     variables: z.record(id, variable).default({}),
     arrows: z.record(id, arrow).optional(),
     /** Column stacks by name: the cards whose `stack` names one sit in a column, in order of y, `gap` apart. */
-    stacks: z.record(id, z.object({ gap: z.number().nonnegative() }).strict()).optional(),
+    stacks: z.record(id, z.object({ gap: z.number().nonnegative(), cards: z.array(id).optional() }).strict()).optional(),
+    /** Columns along x, left to right, each a topic; the page lays its groups out in them (src/core/layout.ts). Pages without threads keep free placement. */
+    threads: z.array(thread).optional(),
+    /** Where the first thread starts: set at the first layout, kept after. */
+    threadsAt: z.object({ x: z.number(), y: z.number() }).strict().optional(),
+    /** Groups by name: the cards of a group select and move together. */
+    groups: z.record(id, group).optional(),
   })
   .strict();
 export type PageFile = z.infer<typeof pageFile>;
@@ -167,6 +181,12 @@ export const COLLAPSED_H = 28;
 export const footprint = (card: Pick<CardFile, "h" | "collapsed">) => (card.collapsed ? COLLAPSED_H : card.h);
 
 
+
+/** The name of the group a card is in, if any. */
+export function groupOf(page: Pick<PageFile, "groups">, cardId: string): string | undefined {
+  for (const [name, members] of Object.entries(page.groups ?? {})) if (members.cards.includes(cardId)) return name;
+  return undefined;
+}
 
 export interface Card extends CardFile {
   id: string;

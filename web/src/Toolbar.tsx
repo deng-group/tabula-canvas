@@ -5,11 +5,12 @@
  * arrow keys and the step buttons walk through them in order. With cards selected, a bar offers to stack them in a
  * column, arrange them in columns, connect two of them, or copy a card's link.
  */
-import { ArrowRight, ChevronLeft, ChevronRight, Columns3, Eye, Hand, Link2, Maximize, MessageSquare, Minus, MousePointer2, Plus, Rows3, Search, Trash2, Type, type LucideIcon } from "lucide-react";
+import { ArrowRight, ChevronLeft, ChevronRight, Columns3, Eye, Group, Hand, Link2, Maximize, MessageSquare, Minus, MousePointer2, Plus, Rows3, Search, Trash2, Type, Ungroup, type LucideIcon } from "lucide-react";
 import { useEffect } from "react";
 import { useEditor, useValue, type Editor } from "tldraw";
-import { CARD, type CardShape } from "./CardShape";
-import { addArrow, addTextCard, arrangeCards, board, copyText, deleteCard, READ_ONLY, restoreCard, say, searching, stackCards, TOKEN, tool, type Tool } from "./model";
+import { nudgeItem } from "./threads";
+import { groupsOn, groupSelected, leaveGroup, selectedCards, selectedGroups, selectionIsOneGroup, ungroupSelected } from "./groups";
+import { addArrow, addTextCard, arrangeCards, board, copyText, deleteCard, READ_ONLY, restoreCard, saveGroup, say, searching, stackCards, TOKEN, tool, type Tool } from "./model";
 import { goTo } from "./navigate";
 import { pushUndo, redo, undo } from "./undo";
 
@@ -50,25 +51,27 @@ export function choose(editor: Editor, next: Tool): void {
   editor.setCurrentTool(next === "hand" ? "hand" : "select");
 }
 
-function selectedCards(editor: Editor): CardShape[] {
-  const cards: CardShape[] = [];
-  for (const shape of editor.getSelectedShapes()) if (shape.type === CARD) cards.push(shape as CardShape);
-  return cards;
-}
-
 function removeSelected(editor: Editor): void {
   if (READ_ONLY) return;
   const cards = selectedCards(editor);
   if (!cards.length) return;
+  const page = cards[0]!.props.page;
+  const gone = new Set<string>();
+  for (const card of cards) gone.add(card.props.card);
+  const affected: [string, { cards: string[]; title?: string }][] = [];
+  for (const [name, group] of Object.entries(groupsOn(page))) if (group.cards.some((id) => gone.has(id))) affected.push([name, group]);
   editor.selectNone();
-  for (const card of cards)
-    void deleteCard(card.props.page, card.props.card).then(({ kept }) => {
-      let current = kept;
-      pushUndo({
-        undo: () => void restoreCard(current),
-        redo: () => void deleteCard(card.props.page, card.props.card).then((again) => (current = again.kept)),
-      });
-    });
+  const removeAll = () => Promise.all(cards.map((card) => deleteCard(card.props.page, card.props.card)));
+  let removal = removeAll();
+  pushUndo({
+    undo: () =>
+      void removal
+        .then((answers) => Promise.all(answers.map((answer) => restoreCard(answer.kept))))
+        .then(async () => {
+          for (const [name, group] of affected) await saveGroup(page, name, group.cards, group.title);
+        }),
+    redo: () => (removal = removal.then(() => removeAll())),
+  });
 }
 
 const pageOf = (editor: Editor) => editor.getCurrentPageId().slice("page:".length);
@@ -106,13 +109,26 @@ export function Toolbar({ editor }: { editor: Editor }) {
       if (command && event.key === "-") return (event.preventDefault(), void editor.zoomOut(undefined, { animation: { duration: ZOOM_MS } }));
       if (command && event.key === "0") return (event.preventDefault(), void editor.resetZoom(undefined, { animation: { duration: ZOOM_MS } }));
       if (event.shiftKey && (event.key === "!" || event.code === "Digit1")) return (event.preventDefault(), fitCards(editor));
+      if (event.altKey && !command && !READ_ONLY && event.key.startsWith("Arrow") && nudgeItem(editor, event.key)) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      if (command && !READ_ONLY && event.key.toLowerCase() === "g") {
+        event.preventDefault();
+        event.stopPropagation();
+        return event.shiftKey ? ungroupSelected(editor) : groupSelected(editor);
+      }
       if (command || event.altKey) return;
       if (event.key === "Delete" || event.key === "Backspace") {
         event.preventDefault();
         removeSelected(editor);
         return;
       }
-      if (event.key === "Escape") return choose(editor, "select");
+      if (event.key === "Escape") {
+        if (leaveGroup(editor)) event.stopPropagation();
+        return choose(editor, "select");
+      }
       for (const entry of TOOLS) if (event.key.toLowerCase() === entry.key) choose(editor, entry.tool);
     };
     window.addEventListener("keydown", onKey, true);
@@ -174,11 +190,25 @@ function Story({ editor }: { editor: Editor }) {
 /** What can be done with the selected cards. */
 function SelectionBar({ editor }: { editor: Editor }) {
   const ids = useValue("selected ids", () => selectedCards(editor).map((c) => c.props.card).join(","), [editor]);
+  const grouped = useValue("selected groups", () => (board.get(), selectedGroups(editor).length > 0), [editor]);
+  const whole = useValue("selection is a group", () => (board.get(), selectionIsOneGroup(editor)), [editor]);
   if (!ids) return null;
   const cards = ids.split(",");
   const page = pageOf(editor);
   return (
     <div className="selection-bar pane" role="toolbar" aria-label="Selected cards">
+      {cards.length > 1 && !whole ? (
+        <button className="text-button" aria-label="Group" data-tip="Group  ⌘G" onClick={() => groupSelected(editor)}>
+          <Group size={15} strokeWidth={1.75} />
+          Group
+        </button>
+      ) : null}
+      {grouped ? (
+        <button className="text-button" aria-label="Ungroup" data-tip="Ungroup  ⇧⌘G" onClick={() => ungroupSelected(editor)}>
+          <Ungroup size={15} strokeWidth={1.75} />
+          Ungroup
+        </button>
+      ) : null}
       {cards.length > 1 ? (
         <button className="text-button" onClick={() => void stackCards(page, `stack-${Date.now().toString(36)}`, cards)}>
           <Rows3 size={15} strokeWidth={1.75} />
