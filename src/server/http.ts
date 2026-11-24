@@ -2,7 +2,7 @@
  * What every tabula HTTP surface shares: JSON routes that answer a refusal as 400 with its fix, an event stream, and
  * files served from inside one folder only.
  */
-import { createReadStream, existsSync, statSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { extname, join, resolve, sep } from "node:path";
 import { Refused } from "../core/board.js";
@@ -110,6 +110,22 @@ export function sendFile(res: ServerResponse, root: string, relative: string, fa
   }
   res.writeHead(200, { "content-type": TYPES[extname(target)] ?? "application/octet-stream", "cache-control": "no-cache" });
   createReadStream(target).pipe(res);
+}
+
+/** Put first in every HTML page a card frame loads: WebGL keeps its last drawn picture, so the board can copy a frame's view into the card's poster when the frame is put to sleep. */
+const KEEP_DRAWN = `<script>(function(){var own=HTMLCanvasElement.prototype.getContext;HTMLCanvasElement.prototype.getContext=function(kind,options){if(kind==="webgl"||kind==="webgl2"||kind==="experimental-webgl")options=Object.assign({},options,{preserveDrawingBuffer:true});return own.call(this,kind,options);};})();</script>`;
+
+/** A file for a card frame: like `sendFile`, with an HTML page given the KEEP_DRAWN script ahead of its own. */
+export function sendFrameFile(res: ServerResponse, root: string, relative: string): void {
+  const full = resolve(root, relative);
+  const inside = full === resolve(root) || full.startsWith(resolve(root) + sep);
+  const isHtml = extname(full) === ".html" || extname(full) === ".htm";
+  if (!inside || !isHtml || !existsSync(full) || !statSync(full).isFile()) return sendFile(res, root, relative);
+  const page = readFileSync(full, "utf8");
+  const head = /<head[^>]*>/i.exec(page) ?? /<!doctype[^>]*>/i.exec(page);
+  const at = head ? head.index + head[0].length : 0;
+  res.writeHead(200, { "content-type": TYPES[".html"]!, "cache-control": "no-cache" });
+  res.end(page.slice(0, at) + KEEP_DRAWN + page.slice(at));
 }
 
 export function readBody(req: IncomingMessage): Promise<Body> {

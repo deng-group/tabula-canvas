@@ -17,7 +17,7 @@ import { queueOrder, USER } from "../core/comments.js";
 import type { Citations } from "./citations.js";
 import { CommentStore } from "./comments.js";
 import { Posters } from "./posters.js";
-import { Events, notFound, Routes, sendFile, text, type Body } from "./http.js";
+import { Events, notFound, Routes, sendFile, sendFrameFile, text, type Body } from "./http.js";
 import { Runner, type CardState } from "./runner.js";
 import { BoardStore, writeAtomic } from "./store.js";
 
@@ -1042,14 +1042,14 @@ export class BoardApp {
       if (!file) return (notFound(res, path, req.method), true);
       return (sendFile(res, dirname(file), basename(file)), true);
     }
-    if (path.startsWith("/cache/")) return (sendFile(res, join(this.store.root, ".tabula", "cache"), path.slice("/cache/".length)), true);
+    if (path.startsWith("/cache/")) return (sendFrameFile(res, join(this.store.root, ".tabula", "cache"), path.slice("/cache/".length)), true);
     if (path.startsWith("/comments/")) return (sendFile(res, this.comments.dir(), path.slice("/comments/".length)), true);
     const embed = /^\/embed\/([^/]+)\/([^/]+)\/(.*)$/.exec(path);
     if (embed) {
       const file = this.store.card(embed[1]!, embed[2]!).embed;
       if (!file || isUrl(file)) return false;
       const wanted = embed[3] || basename(file);
-      return (sendFile(res, dirname(file), wanted), true);
+      return (sendFrameFile(res, dirname(file), wanted), true);
     }
     return false;
   }
