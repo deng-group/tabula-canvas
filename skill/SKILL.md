@@ -203,6 +203,7 @@ Two optional keys go beside the output on the same line:
   once.
 - `--bind a` posts `{"board": "variables", "values": {"a": ...}}` into an HTML card's frame on load and on every change,
   with no rerun; listen with `addEventListener("message", ...)`.
+- An HTML card is a live iframe only while it is on screen, big enough and touched (pointer over it, or clicked into); otherwise the server's poster PNG of it shows (`.tabula/cache/<key>/poster-<w>x<h>.png`, rendered in headless Chromium whenever the output or the card's size changes). Many viewer cards on one page therefore do not run into the browser's limit of about 16 live WebGL contexts. To let a card keep its last view, answer the message `{"board": "snapshot"}` with `parent.postMessage({board: "snapshot", png: canvas.toDataURL()}, "*")` (use `preserveDrawingBuffer`); it is shown as the poster until the output changes. `settle` and `shot` keep frames live.
 - A failing script keeps the last good output and shows its stderr on the card. Check with `tabula show`: each card's
   `state.error`, `state.running` and `state.seconds`.
 - Each run is a fresh process with the board's Python (`"python"` in `board.json`, else `$TABULA_PYTHON`, else

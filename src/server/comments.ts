@@ -2,7 +2,7 @@
  * Comments on disk, one folder each under `.tabula/comments/<id>/`: `comment.json` and the region screenshots taken
  * as messages arrive. Screenshots need Playwright; without it a comment is kept without them and the reason is said once.
  */
-import { existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { coveredCards, Refused, type Region } from "../core/board.js";
 import { commentId, statusAfter, USER, type BoardComment, type CommentStatus } from "../core/comments.js";
@@ -155,6 +155,28 @@ export class CommentStore {
       return true;
     } catch (error) {
       process.stderr.write(`no screenshot of ${pageId}: ${(error as Error).message.split("\n")[0]}\n`);
+      return false;
+    } finally {
+      await page.close();
+    }
+  }
+
+  /** A PNG of one HTML frame loaded alone at `width` x `height`, with the bound variables posted in as the board does; false when none could be taken. */
+  async frameShot(url: string, width: number, height: number, file: string, values: Record<string, number | string>): Promise<boolean> {
+    this.browser ??= this.launch();
+    const browser = await this.browser;
+    if (!browser) return false;
+    const page = await browser.newPage({ viewport: { width, height } });
+    const temporary = `${file}.${process.pid}.tmp.png`;
+    try {
+      await page.goto(url, { waitUntil: "load" });
+      if (Object.keys(values).length) await page.evaluate((held) => window.postMessage({ board: "variables", values: held }, "*"), values);
+      await page.waitForTimeout(1500);
+      await page.screenshot({ path: temporary });
+      renameSync(temporary, file);
+      return true;
+    } catch (error) {
+      process.stderr.write(`no poster of ${url}: ${(error as Error).message.split("\n")[0]}\n`);
       return false;
     } finally {
       await page.close();
