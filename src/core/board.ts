@@ -125,27 +125,47 @@ const position = z.union([z.number(), varRef]);
 const axis = z
   .object({ label: z.string().optional(), min: z.number().optional(), max: z.number().optional(), data: z.array(z.union([z.number(), z.string()])).optional(), log: z.boolean().optional() })
   .strict();
+const kind = z.enum(["line", "scatter", "bar"]);
+const nullableNumbers = z.array(z.union([z.number(), z.null()]));
 const series = z
   .object({
     label: z.string().optional(),
-    data: z.array(z.union([z.number(), z.null()])).optional(),
-    points: z.array(z.object({ x: z.number(), y: z.number() }).strict()).optional(),
+    kind: kind.optional(),
+    data: nullableNumbers.optional(),
+    points: z.array(z.object({ x: z.number(), y: z.number(), ey: z.number().optional() }).strict()).optional(),
+    lo: nullableNumbers.optional(),
+    hi: nullableNumbers.optional(),
     color: z.string().optional(),
+    size: z.number().positive().optional(),
+    width: z.number().positive().optional(),
+    dash: z.boolean().optional(),
+    marker: z.boolean().optional(),
+    opacity: z.number().min(0).max(1).optional(),
   })
   .strict();
+const referenceLine = z
+  .object({ x: position.optional(), y: position.optional(), slope: z.number().optional(), intercept: z.number().optional(), label: z.string().optional(), dash: z.boolean().optional(), color: z.string().optional() })
+  .strict();
 
-/** A chart drawn in the browser (MUI X Charts). Reference lines may take their position from a page variable: `{"$var": "image"}`. */
+/** A chart drawn in the browser (Observable Plot). Each series may set its own kind, so scatter, line and bar share one pair of axes. Reference lines are vertical (`x`), horizontal (`y`) or sloped (`slope`, `intercept`); `x` and `y` may take their position from a page variable: `{"$var": "image"}`. */
 export const chart = z
   .object({
-    kind: z.enum(["line", "scatter", "bar"]),
+    kind,
     x: axis.optional(),
     y: axis.optional(),
     series: z.array(series).min(1),
-    lines: z.array(z.object({ x: position.optional(), y: position.optional(), label: z.string().optional() }).strict()).default([]),
+    lines: z.array(referenceLine).default([]),
+    legend: z.enum(["bottom", "top", "none"]).optional(),
+    font: z.number().positive().optional(),
+    grid: z.boolean().optional(),
+    equal: z.boolean().optional(),
   })
   .strict()
-  .refine((c) => c.kind === "scatter" ? c.series.every((s) => s.points) : c.series.every((s) => s.data) && c.x?.data !== undefined, {
-    message: "a scatter series gives points [{x, y}]; a line or bar chart gives x.data and each series' data, aligned with it",
+  .refine((c) => c.series.every((s) => ((s.kind ?? c.kind) === "scatter" ? s.points !== undefined : s.points !== undefined || (s.data !== undefined && c.x?.data !== undefined))), {
+    message: "a scatter series gives points [{x, y}]; a line or bar series gives data aligned with x.data (a line series may give points instead)",
+  })
+  .refine((c) => c.lines.every((l) => l.x !== undefined || l.y !== undefined || l.slope !== undefined), {
+    message: "a reference line gives x, y, or slope (with an optional intercept)",
   });
 export type Chart = z.infer<typeof chart>;
 

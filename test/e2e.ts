@@ -98,8 +98,8 @@ try {
   check("var add puts its control on the canvas as a card", existsSync(join(board, "pages", "main", "cards", "control-n", "card.json")));
   await page.locator(".card-chart svg").first().waitFor({ timeout: 20_000 });
   const lineAt = () => page.evaluate(() => {
-    const root = document.querySelector('[class*="ReferenceLine"]');
-    const mark = root?.querySelector("line, path");
+    const root = document.querySelector('.chart-reference');
+    const mark = root?.querySelector("line, path, polyline");
     return mark ? (mark.getAttribute("x1") ?? mark.getAttribute("d")) : null;
   });
   const lineBefore = await lineAt();

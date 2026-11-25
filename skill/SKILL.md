@@ -12,7 +12,7 @@ and exit 2. `tabula --help` lists every verb.
 
 ## Charts are chart cards, never Python plots
 
-**Draw every chart as a chart card: the script prints the data, the browser draws it (MUI X Charts). Never draw a chart
+**Draw every chart as a chart card: the script prints the data, the browser draws it (Observable Plot, SVG). Never draw a chart
 with matplotlib, plotly, seaborn or any other Python plotting library.** Python plotting is slow: importing matplotlib
 and saving a figure costs seconds on every run, and a card that reruns on each slider step stalls the board. A chart
 card's script runs once, prints numbers, and its marker lines follow the slider in the browser with no rerun at all.
@@ -30,9 +30,30 @@ print(json.dumps({"chart": {
 }}))
 ```
 
-A scatter series is `{"label", "points": [{"x", "y"}, ...]}`. An axis takes `label`, `min`, `max` and `"log": true`. A
-reference line is `{"x": number | {"$var": name}}` or `{"y": ...}`, with an optional `label`. A `$var` must be a variable
-of the card's page; the server refuses the output otherwise, naming it.
+A scatter series is `{"label", "points": [{"x", "y"}, ...]}`; a point may carry `"ey"` for an error bar. Each series may set
+its own `"kind"` (`line`, `scatter`, `bar`), so scatter points, a fitted line and bars share one pair of axes; a line
+series takes `data` aligned with `x.data`, or `points`. A line series with `"lo"` and `"hi"` (aligned with `data`) gets a
+shaded band. Per series: `color`, `size` (marker radius in px, default 2), `width` (line width in px, default 1.25),
+`"dash": true`, `"marker": true | false` (line markers; default on up to 60 points), `opacity`.
+
+An axis takes `label`, `min`, `max` and `"log": true`. Axis labels and series labels render `$...$` as LaTeX
+(`"$E_\\mathrm{DFT}$ (eV atom$^{-1}$)"`). A reference line is `{"x": number | {"$var": name}}`, `{"y": ...}`, or a
+sloped line `{"slope": 1, "intercept": 0}` across the whole frame (the parity diagonal), each with optional `label`,
+`"dash": true` and `color`. A `$var` must be a variable of the card's page; the server refuses the output otherwise,
+naming it.
+
+Chart options: `"equal": true` gives both axes the same range and a square frame (parity plots); `"legend"`:
+`bottom` (default when there are two or more series), `top` or `none`; `"font"`: text size in px (default 11);
+`"grid": true` adds grid lines (off by default).
+
+```python
+print(json.dumps({"chart": {
+    "kind": "scatter", "equal": True,
+    "x": {"label": "$E_\\mathrm{DFT}$ (eV atom$^{-1}$)"}, "y": {"label": "$E_\\mathrm{MACE}$ (eV atom$^{-1}$)"},
+    "series": [{"label": "train", "points": train, "size": 1.5, "opacity": 0.5}, {"label": "test", "points": test, "size": 1.5}],
+    "lines": [{"slope": 1}],
+}}))
+```
 
 ## Structures: one cavitas panel per card, never a Split
 
