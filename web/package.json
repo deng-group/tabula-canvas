@@ -6,11 +6,7 @@
     "@dnd-kit/core": "^6.3.1",
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
-    "@emotion/react": "^11.14.0",
-    "@emotion/styled": "^11.14.1",
-    "@mui/material": "^9.5.0",
-    "@mui/x-charts": "9.17.0",
-    "d3-shape": "3.2.1",
+    "@observablehq/plot": "0.6.17",
     "katex": "^0.19.1",
     "lucide-react": "^1.70.0",
     "marked": "^18.2.0",
@@ -22,7 +18,6 @@
     "tldraw": "5.6.0"
   },
   "devDependencies": {
-    "@types/d3-shape": "^3.2.0",
     "@types/katex": "^0.16.8",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",

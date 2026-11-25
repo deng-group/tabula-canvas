@@ -56,7 +56,7 @@ The script gets one JSON object on stdin:
 
 | Output | Last stdout line |
 |---|---|
-| A chart, drawn in the browser by MUI X Charts | `{"chart": {"kind": "line", "x": {"label": "NEB image", "data": [0, 1, 2]}, "y": {"label": "E (eV)"}, "series": [{"label": "CO2", "data": [0, 0.4, 0.1]}], "lines": [{"x": {"$var": "image"}}]}}` |
+| A chart, drawn in the browser by Observable Plot (SVG; scatter, line and bar series on shared axes, sloped reference lines, LaTeX labels; see the skill) | `{"chart": {"kind": "line", "x": {"label": "NEB image", "data": [0, 1, 2]}, "y": {"label": "E (eV)"}, "series": [{"label": "CO2", "data": [0, 0.4, 0.1]}], "lines": [{"x": {"$var": "image"}}]}}` |
 | An image (png, svg, jpg) | `{"image": "picture.png"}` |
 | An HTML page | `{"html": "index.html"}` |
 | A table | `{"table": {"columns": ["band", "barrier_eV"], "rows": [["CO2", 0.41]]}}` |
@@ -179,3 +179,16 @@ every citation of the board.
 - Sections, arrows between cards, global search, a card's location on a whiteboard, citations back to the source: Heptabase ([fundamental elements](https://wiki.heptabase.com/fundamental-elements), [interface logic](https://wiki.heptabase.com/user-interface-logic)).
 - One card one concept, expand for details, the whole card clickable: [Cards design pattern](https://ui-patterns.com/patterns/cards).
 - Citations from any identifier to a formatted reference: [Citation.js](https://citation.js.org/) (Willighagen, PeerJ CS 2019).
+
+## Why chart cards use Observable Plot
+
+Chosen on 2026-11-26 against the needs of a manuscript figure (the nature-figure skill): mixed series kinds on one pair of axes, a solid `y = x` line beside scatter points, small markers and a small legend, log axes, error bars and shaded bands, left and bottom spines only with no grid, Arial at 7 to 11 pt, and LaTeX in labels. MUI X Charts could not draw a sloped reference line beside a scatter series and set large markers and legends.
+
+| Library | Fit |
+|---|---|
+| Observable Plot (chosen) | Marks layer freely on shared scales (dot, line, area, bar, rule, link, custom render functions); output is SVG with editable text, like the SVG-first export the figure skill asks for; log scales, error ticks, no grid by default; ISC licence |
+| uPlot | Fastest canvas charts, but built for time series; no free layering of scatter and sloped lines; canvas output |
+| Plotly.js | Broad scientific coverage and WebGL for very large scatters, but a 3 MB bundle and its own house look |
+| Vega-Lite | Declarative grammar with layering, but a second JSON language to learn and a heavier runtime |
+
+References: [Observable Plot marks](https://observablehq.com/plot/features/marks), [Observable Plot scales](https://observablehq.com/plot/features/scales), [uPlot](https://leeoniya.github.io/uPlot), [TanStack charts comparison](https://tanstack.com/charts/latest/docs/comparison), [Plotly.js alternatives](https://lightningchart.com/blog/7-best-plotly-js-alternatives-in-2026-faster-lighter-no-context-limits/).

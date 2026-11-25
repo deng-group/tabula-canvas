@@ -1,7 +1,7 @@
 # tabula
 
 > tabula is a canvas of live cards for research, on tldraw: titled pages with number and choice variables, cards whose
-> script output (a chart drawn by MUI X Charts, a table, an image or an HTML page) reruns when a variable it depends on
+> script output (a chart drawn by Observable Plot, a table, an image or an HTML page) reruns when a variable it depends on
 > changes or follows it live, text blocks, controls placed anywhere on the page, and region comments that agents answer
 > from the command line.
 
