@@ -173,8 +173,6 @@ button { font: inherit; color: inherit; }
 .rail-row.quiet { color: var(--ink-faint); }
 .rail-row-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rail-input { height: 32px; margin: 0; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--raised); font: inherit; outline: 0; }
-.rail-var { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 4px 0 10px; color: var(--ink-muted); }
-.rail-var-value { flex: none; padding: 2px 8px; border-radius: 9999px; background: var(--whisper); font-family: var(--mono); font-size: 12px; line-height: 1.4; color: var(--ink); font-variant-numeric: tabular-nums; }
 .icon-button.small { width: 26px; height: 26px; }
 .rail-resizer { position: fixed; z-index: 402; top: calc(var(--inset) + 14px); bottom: calc(var(--inset) + 14px); width: 8px; cursor: col-resize; touch-action: none; }
 .rail-resizer::before { content: ""; position: absolute; inset-block: 0; left: 3px; width: 2px; background: transparent; transition: background var(--dur-fast) var(--ease); }

@@ -1,16 +1,15 @@
 /**
  * The left rail, as folio's: a pane over the canvas listing the board's pages, shut or open by the panel button in
  * the top-left corner (remembered per browser), and as wide as its inner edge is dragged. A page is chosen by a click,
- * renamed by a double-click, added at the foot. Under the pages, the current page's variables, each with a button to
- * put its control on the canvas when it has none there.
+ * renamed by a double-click, added at the foot. It lists pages only.
  */
-import { Check, House, Copy, PanelLeft, Pencil, Plus, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { Check, House, Copy, PanelLeft, Pencil, Plus, Trash2, X } from "lucide-react";
 import { closestCenter, DndContext, PointerSensor, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { arrayMove, SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { useEffect, useRef, useState } from "react";
 import { useValue, type Editor } from "tldraw";
-import { addControl, addPage, board, copyText, deletePage, movePage, READ_ONLY, renameBoard, renamePage, say, TOKEN, values, copyPageReference, viewOnly } from "./model";
+import { addPage, board, copyText, deletePage, movePage, READ_ONLY, renameBoard, renamePage, say, TOKEN, copyPageReference, viewOnly } from "./model";
 
 const SLIDE = { duration: 200, easing: "cubic-bezier(0.16, 1, 0.3, 1)" };
 
@@ -152,7 +151,6 @@ export function Rail({ editor }: { editor: Editor }) {
   const [title, setTitle] = useState("");
   const loaded = useValue(board);
   const currentPage = useValue("page", () => editor.getCurrentPageId().slice("page:".length), [editor]);
-  const held = useValue(values);
   const locked = useValue(viewOnly);
   const dragging = useRef(false);
   const [order, setOrder] = useState<string[] | null>(null);
@@ -199,7 +197,6 @@ export function Rail({ editor }: { editor: Editor }) {
     (event.target as HTMLElement).setPointerCapture(event.pointerId);
     document.documentElement.dataset.resizing = "";
   };
-  const page = loaded?.pages.find((p) => p.id === currentPage);
   return (
     <>
       <button className={open ? "rail-toggle" : "rail-toggle shut"} aria-label={open ? "Hide pages" : "Show pages"} aria-expanded={open} onClick={toggle}>
@@ -254,25 +251,6 @@ export function Rail({ editor }: { editor: Editor }) {
             </button>
           )}
         </div>
-        {page && Object.keys(page.variables).length ? (
-          <div className="rail-section">
-            <div className="rail-label">Variables</div>
-            {Object.entries(page.variables).map(([name, variable]) => {
-              const placed = page.cards.some((c) => c.control === name);
-              return (
-                <div key={name} className="rail-var">
-                  <span className="rail-row-title">{name}</span>
-                  <span className="rail-var-value">{String(held[page.id]?.[name] ?? variable.value)}</span>
-                  {placed || READ_ONLY || locked ? null : (
-                    <button className="icon-button small" aria-label={`Put the ${name} control on the canvas`} data-tip="Put its control on the canvas" onClick={() => void addControl(page.id, name, editor.getViewportPageBounds().center)}>
-                      <SlidersHorizontal size={14} strokeWidth={1.75} />
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        ) : null}
       </aside>
       {open ? (
         <div
