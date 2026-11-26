@@ -3,6 +3,11 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <script>
+      addEventListener("wheel", (event) => { if (event.ctrlKey || event.metaKey) event.preventDefault(); }, { capture: true, passive: false });
+      addEventListener("gesturestart", (event) => event.preventDefault());
+      addEventListener("gesturechange", (event) => event.preventDefault());
+    </script>
     <title>tabula</title>
   </head>
   <body>
