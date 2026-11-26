@@ -332,14 +332,24 @@ function releaseActiveCard(): () => void {
 /**
  * tldraw ignores the wheel while it thinks it lacks focus, and focus leaves it whenever a card's frame or a field takes
  * it. A wheel over the board while no card is active belongs to the board, so the board takes the focus state back.
+ * Ctrl/Cmd+wheel and Safari's gesture events (a pinch) never reach the browser's own page zoom, wherever they land:
+ * an active card, a panel, the rail.
  */
 function wheelAlwaysMovesBoard(editor: Editor): () => void {
   const onWheel = (event: WheelEvent) => {
+    if (event.ctrlKey || event.metaKey) event.preventDefault();
     if (activeCard.get() || !(event.target as Element | null)?.closest?.(".tl-canvas")) return;
     if (!editor.getInstanceState().isFocused) editor.updateInstanceState({ isFocused: true });
   };
-  addEventListener("wheel", onWheel, { capture: true, passive: true });
-  return () => removeEventListener("wheel", onWheel, { capture: true });
+  const onGesture = (event: Event) => event.preventDefault();
+  addEventListener("wheel", onWheel, { capture: true, passive: false });
+  addEventListener("gesturestart", onGesture);
+  addEventListener("gesturechange", onGesture);
+  return () => {
+    removeEventListener("wheel", onWheel, { capture: true });
+    removeEventListener("gesturestart", onGesture);
+    removeEventListener("gesturechange", onGesture);
+  };
 }
 
 /**

@@ -195,6 +195,25 @@ try {
   await page.keyboard.up("Control");
   await page.waitForTimeout(300);
   check("a pinch (ctrl + wheel) zooms the canvas", (await camera()).z > pinchFrom, `${pinchFrom} -> ${(await camera()).z}`);
+  const pageZoomHeld = (selector: string) =>
+    page.evaluate((s) => {
+      const target = document.querySelector(s);
+      if (!target) return `no ${s}`;
+      return target.dispatchEvent(new WheelEvent("wheel", { deltaY: -60, ctrlKey: true, bubbles: true, cancelable: true })) ? "reached the browser" : "held";
+    }, selector);
+  const frameZoomHeld = () =>
+    page.frameLocator("[data-card=drag] iframe").locator("body").evaluate((body) => (body.dispatchEvent(new WheelEvent("wheel", { deltaY: -60, ctrlKey: true, bubbles: true, cancelable: true })) ? "reached the browser" : "held"));
+  const heldBefore = [await pageZoomHeld(".tl-canvas"), await pageZoomHeld(".rail"), await pageZoomHeld(".side-panel"), await frameZoomHeld()];
+  const longCard = (await page.locator("[data-card=long] .card-body").boundingBox())!;
+  await page.mouse.click(longCard.x + 20, longCard.y + 20);
+  const heldActiveBody = await pageZoomHeld("[data-card=long] .card-body td");
+  await page.keyboard.press("Escape");
+  const dragAgain = (await page.locator("[data-card=drag] iframe").boundingBox())!;
+  await page.mouse.click(dragAgain.x + 20, dragAgain.y + 20);
+  const heldActiveFrame = await frameZoomHeld();
+  await page.keyboard.press("Escape");
+  const zoomHeld = [...heldBefore, heldActiveBody, heldActiveFrame];
+  check("ctrl + wheel never zooms the browser page: canvas, rail, panel, a frame, an active card, an active frame", zoomHeld.every((h) => h === "held"), zoomHeld.join(", "));
   await page.getByRole("button", { name: "Fit all cards" }).click();
   await page.waitForTimeout(400);
 
@@ -872,7 +891,10 @@ try {
   writeFileSync(join(dir, "gl-quiet.html"), "<body style=\"margin:0\"><canvas id=\"c\" width=\"600\" height=\"374\" style=\"width:100%;height:100%;display:block\"></canvas><script>\nvar c = document.getElementById(\"c\");\nvar gl = c.getContext(\"webgl\");\nvar framed = window.parent !== window;\nif (gl) { gl.clearColor(framed ? 0.86 : 0.16, 0.16, framed ? 0.16 : 0.86, 1); gl.clear(gl.COLOR_BUFFER_BIT); }\n</script></body>");
   tabula("card", "add", "gl-quiet", "--page", "gl", "--html", join(dir, "gl-quiet.html"), "--x", "0", "--y", "2000", "--w", "600", "--h", "400", "--fixed");
   await glp.waitForTimeout(800);
+  await glp.mouse.move(1350, 780);
   await glCamera(100, -1900);
+  const warmed = await glp.locator("[data-card=gl-quiet] iframe").waitFor({ timeout: 3_000 }).then(() => true, () => false);
+  check("a large card in view goes live without the pointer touching it", warmed);
   await glp.waitForTimeout(800);
   const quietAt = (await glp.locator("[data-card=gl-quiet] .card-body").boundingBox())!;
   await glp.mouse.move(quietAt.x + 100, quietAt.y + 100);

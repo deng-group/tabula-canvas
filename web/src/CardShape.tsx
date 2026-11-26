@@ -82,6 +82,7 @@ function controlFrame(frame: HTMLIFrameElement, key: string, editor: Editor): ((
   if (!doc || !win) return null;
   doc.documentElement.style.overscrollBehavior = "none";
   const onWheel = (event: WheelEvent) => {
+    if (event.ctrlKey || event.metaKey) event.preventDefault();
     if (activeCard.get() === key) return;
     event.preventDefault();
     const rect = frame.getBoundingClientRect();
@@ -358,8 +359,8 @@ function captureFrame(frame: HTMLIFrameElement | null, under: HTMLImageElement |
  * a viewport around it), big enough on screen to be read, and touched (the pointer over the card, or clicked into). The
  * rest of the time a poster stands in at the same size and place: the server's PNG of the card, or, once the frame has
  * been live, a picture of the frame's own view taken as it was put to sleep (its answer to {board: "snapshot"}, else
- * its canvases copied over the poster). A live frame stays live without being touched while at least half of it is
- * in view and that part fills a tenth of the screen. A settling
+ * its canvases copied over the poster). A frame goes live without being touched, and stays live, while at least half of
+ * it is in view and that part fills a tenth of the screen, once the board stops moving. A settling
  * browser keeps every frame live, a shot every frame near its region.
  */
 function PosterFrame({ src, card, onHeight }: { src: string; card: Card; onHeight: (h: number) => void }) {
@@ -431,7 +432,7 @@ function PosterFrame({ src, card, onHeight }: { src: string; card: Card; onHeigh
   if (interacting) touched.current = true;
   const unmeasured = measuring && !card.fixed && !measured.has(`${key}|${src}`);
   const forcedLive = SHOT || SETTLE;
-  const wanted = SETTLE || (near && (forcedLive || broken || unmeasured || (!small && interacting)));
+  const wanted = SETTLE || (near && (forcedLive || broken || unmeasured || prominent || (!small && interacting)));
   useEffect(() => {
     if (moving && !SETTLE) return;
     if (wanted) {
