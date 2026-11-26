@@ -11,7 +11,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { basename, dirname, extname, isAbsolute, join } from "node:path";
 import MiniSearch from "minisearch";
 import ogs from "open-graph-scraper";
-import { columnAt, columnX, DEFAULT_GRID, freeCell, meet, migrateBoxes, pitch, spaceBand, spanOf, spanWidth, standardSpan, standardSpans, toRow, upToRow, type Box, type Grid, type SpaceAt } from "../core/grid.js";
+import { columnAt, columnX, DEFAULT_GRID, freeCell, meet, migrateBoxes, pitch, spaceBand, spanOf, spanWidth, standardSpan, toRow, upToRow, type Box, type Grid, type SpaceAt } from "../core/grid.js";
 import { HEADER_SPACE, layoutThreads, normaliseThreads, type ThreadLayout } from "../core/layout.js";
 import { layoutProblems, type LayoutCard, type LayoutProblem } from "../core/tidy.js";
 import { citationsIn, fillValues, footprint, groupOf, LINK_TARGETS, parseLink, Refused, runs, SCREEN, type Card, type Group, type Page, type Region, type Thread } from "../core/board.js";
@@ -24,10 +24,6 @@ import { Runner, type CardState } from "./runner.js";
 import { BoardStore, writeAtomic } from "./store.js";
 
 export const GAP = 24;
-/** A code card's monospace character at 12 px (about 0.6 em, with a little room) and the padding and border around its lines, in page units. */
-const CODE_CHAR = 7.3;
-const CODE_CHROME = 42;
-const MIN_CODE_W = 200;
 
 export interface BoardAppOptions {
   /** The tokens of every board the server holds, so a link to another board can be checked. */
@@ -325,7 +321,6 @@ export class BoardApp {
     if (typeof rest.button === "string") Object.assign(placed, { w: rest.w ?? 180, h: rest.h ?? 44, fixed: rest.fixed ?? true });
     if (typeof rest.text === "string") placed.h ??= 40;
     if (typeof rest.cite === "string") Object.assign(placed, { w: rest.w ?? 420, h: rest.h ?? 120 });
-    if (typeof rest.code === "string" && rest.w === undefined) placed.w = this.codeWidth(typeof rest.source === "string" && existsSync(rest.source) ? readFileSync(rest.source, "utf8") : String(rest.text ?? ""));
     const find = (id: string) => cards.find((c) => c.id === id) ?? this.store.card(pageId, id);
     const anchor = typeof below === "string" ? find(below) : typeof rightOf === "string" ? find(rightOf) : null;
     const gutter = this.grid()?.gutter;
@@ -355,18 +350,6 @@ export class BoardApp {
     placed.w ??= 400;
     placed.h ??= 200;
     return placed;
-  }
-
-  /** The width that shows a code card's longest line whole: on a grid board the narrowest standard span that holds it, up to the widest. */
-  private codeWidth(code: string): number {
-    let longest = 0;
-    for (const line of code.split("\n")) longest = Math.max(longest, line.replace(/\t/g, "    ").trimEnd().length);
-    const needed = Math.ceil(longest * CODE_CHAR + CODE_CHROME);
-    const grid = this.grid();
-    if (!grid) return Math.max(MIN_CODE_W, needed);
-    const spans = [...standardSpans(grid)].sort((a, b) => a - b);
-    for (const span of spans) if (spanWidth(grid, span) >= needed) return spanWidth(grid, span);
-    return spanWidth(grid, spans[spans.length - 1]!);
   }
 
   private stackMembers(pageId: string, name: string): Card[] {

@@ -487,6 +487,9 @@ try {
   await page.locator(".search-hit").first().waitFor({ timeout: 10_000 });
   check("search finds a card by its words", ((await page.locator(".search-hit-title").first().textContent()) ?? "").length > 0);
   await page.keyboard.press("Escape");
+  const under = JSON.parse(readFileSync(join(board, "pages", "main", "cards", "under", "card.json"), "utf8")) as { x: number; y: number; w: number; h: number };
+  await page.evaluate((p) => void (window as unknown as { __TABULA_EDITOR__: { centerOnPoint(p: { x: number; y: number }, o: object): void } }).__TABULA_EDITOR__.centerOnPoint(p, { immediate: true }), { x: under.x + under.w / 2, y: under.y + under.h / 2 });
+  await page.waitForTimeout(300);
   const underBox = (await page.locator(".text-words", { hasText: "under the tall card" }).boundingBox())!;
   await page.mouse.click(underBox.x + 20, underBox.y + 8);
   await page.keyboard.press("Delete");

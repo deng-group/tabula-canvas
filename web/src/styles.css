@@ -549,5 +549,8 @@ ol.references .csl-bib-body, ol.references .csl-entry { display: inline; }
 .code-block pre { margin: 0; padding: 10px 12px; overflow-x: auto; pointer-events: all; }
 .code-block code, .code-block code * { -webkit-user-select: text; user-select: text; cursor: text; }
 .code-block pre ::selection { background: rgb(10 132 255 / 0.25); }
-.code-block code.hljs { display: inline; overflow: visible; padding: 0; background: transparent; font-family: var(--mono); font-size: 12px; line-height: 1.5; white-space: pre; }
+.code-block code.hljs { display: block; overflow: visible; padding: 0; letter-spacing: 0; background: transparent; font-family: var(--mono); font-size: 12px; line-height: 1.5; white-space: pre; }
+.code-block .code-line { display: block; min-height: 1.5em; }
+.code-block.wrap code.hljs { white-space: pre-wrap; overflow-wrap: anywhere; }
+.code-block.wrap .code-line { padding-left: var(--indent); text-indent: calc(-1 * var(--indent)); }
 .code-card .text-edit { font-family: var(--mono); font-size: 12px; }

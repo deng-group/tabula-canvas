@@ -16,13 +16,14 @@ import { Check, ChevronRight, KanbanSquare, Copy, Lock, LockOpen, MessageSquare,
 import { CommentInput } from "./CommentInput";
 import { useEffect, useRef, useState } from "react";
 import { useValue, type Editor } from "tldraw";
-import { addComment, BASE, board, comments, moveComment, openComment, rankOf, READ_ONLY, replyComment, resolveComment, say, type BoardComment, type CommentStatus, copyPageReference, setSmartGesture, setViewOnly, setWarmAll, smartGestures, viewOnly, warmsAll } from "./model";
+import { addComment, BASE, board, comments, moveComment, openComment, rankOf, READ_ONLY, replyComment, resolveComment, say, type BoardComment, type CommentStatus, copyPageReference, setSmartGesture, setViewOnly, setWarmAll, setWrapCode, smartGestures, viewOnly, warmsAll, wrapsCode } from "./model";
 
 /** The panel's settings: a button in its head opening a popover of options for the page in view. */
 function Settings({ page }: { page: string }) {
   const [open, setOpen] = useState(false);
   const warm = useValue("warm every card", () => warmsAll(page), [page]);
   const gestures = useValue(smartGestures);
+  const wrap = useValue(wrapsCode);
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -56,6 +57,10 @@ function Settings({ page }: { page: string }) {
           <label className="settings-row">
             <span className="settings-name">Smart cards keep the right-button drag</span>
             <input type="checkbox" role="switch" className="switch" aria-label="Smart cards keep the right-button drag" checked={gestures.right} onChange={(event) => setSmartGesture("right", event.currentTarget.checked)} />
+          </label>
+          <label className="settings-row">
+            <span className="settings-name">Wrap long lines in code cards</span>
+            <input type="checkbox" role="switch" className="switch" aria-label="Wrap long lines in code cards" checked={wrap} onChange={(event) => setWrapCode(event.currentTarget.checked)} />
           </label>
         </div>
       ) : null}

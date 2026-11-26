@@ -213,6 +213,17 @@ export function setSmartGesture(gesture: keyof SmartGestures, kept: boolean): vo
     return;
   }
 }
+const WRAP_KEY = "tabula.code.wrap";
+/** Whether code cards wrap a line wider than the card (on unless switched off in the settings, remembered per browser). */
+export const wrapsCode = atom<boolean>("wrapsCode", localStorage.getItem(WRAP_KEY) !== "off");
+export function setWrapCode(wrap: boolean): void {
+  wrapsCode.set(wrap);
+  try {
+    localStorage.setItem(WRAP_KEY, wrap ? "on" : "off");
+  } catch {
+    return;
+  }
+}
 /** When the board last took a wheel event (performance.now()): a wheel gesture that began on the board stays the board's while it lasts. */
 export const boardWheel = { at: 0 };
 /** The collapsed cards whose popout is open. */

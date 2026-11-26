@@ -159,7 +159,7 @@ One file per card, so two agents editing two cards never write the same file. Th
 
 ## Citations
 
-A code block (`tabula code add <id> --file script.py`, or `--text "<code>" --lang python`) is a text block shown as code: highlighted by [highlight.js](https://highlightjs.org) (BSD-3-Clause) under a caption naming its file (or its title, or its language), following the file as it changes; the language comes from the file's extension or `--lang`. Double-click an inline one to edit it.
+A code block (`tabula code add <id> --file script.py`, or `--text "<code>" --lang python`) is a text block shown as code: highlighted by [highlight.js](https://highlightjs.org) (BSD-3-Clause) under a caption naming its file (or its title, or its language), following the file as it changes; the language comes from the file's extension or `--lang`. Double-click an inline one to edit it. A press on its text selects text (drag, double-click a word, Cmd/Ctrl+C copies); a press anywhere else on the card (caption, margins, the space after a line) selects, moves and resizes it. A line wider than the card wraps and goes on at its own indentation; the right panel's settings switch wrapping off (remembered per browser), and a long line then scrolls sideways.
 
 A text block is Markdown (lists, headings, tables, code, footnotes, `$math$`) and reads citations in any form:
 `[@doi:10.1126/sciadv.ade1473]`, `[@a; @b, p. 5]` (pandoc), a bare DOI or doi.org address, `arXiv:2401.12345`, `pmid:123`,
