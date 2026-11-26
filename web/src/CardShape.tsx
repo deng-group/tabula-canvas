@@ -3,8 +3,8 @@
  * Markdown, a control, an embed (a file or a web address: HTML, PDF, image, video, YouTube, a link preview), a button,
  * a section, a paper. The title bar drags a card; the body belongs to its content.
  *
- * The wheel and the pinch belong to the board: over any card they move and zoom the canvas, also over an HTML frame,
- * whose wheel events are passed up to the canvas. Clicking into a card hands it the wheel (a blue outline shows it)
+ * The wheel, the pinch and a right-button drag belong to the board: over any card they move and zoom the canvas, also
+ * over an HTML frame, whose wheel events are passed up to the canvas and whose right-button drags pan it. Clicking into a card hands it the wheel (a blue outline shows it)
  * until the pointer leaves the card or Escape is pressed; clicks always reach the content, so links and buttons work
  * at once. A frame from another site (YouTube, a PDF viewer) cannot pass its wheel up, so a clear shield lies over it
  * until it is clicked.
@@ -67,8 +67,11 @@ function useFit(card: Card | undefined, measure: () => number | null, chrome: nu
   }, [card?.h, card?.fixed, chrome, ...deps]);
 }
 
-/** Pass a same-site frame's wheel to the canvas unless its card is the active one, keep its scrolls from reaching the page, and make a click in it activate the card. */
-function controlFrame(frame: HTMLIFrameElement, key: string): (() => void) | null {
+/** How far (screen px) a right-button press must move before it pans the board instead of opening the menu. */
+const RIGHT_PAN_START = 4;
+
+/** Pass a same-site frame's wheel to the canvas unless its card is the active one, keep its scrolls from reaching the page, make a click in it activate the card, and let a right-button drag in it pan the board as it does on the canvas. */
+function controlFrame(frame: HTMLIFrameElement, key: string, editor: Editor): (() => void) | null {
   let doc: Document | null = null;
   try {
     doc = frame.contentDocument;
@@ -99,7 +102,41 @@ function controlFrame(frame: HTMLIFrameElement, key: string): (() => void) | nul
       }),
     );
   };
-  const onDown = () => activeCard.set(key);
+  let rightFrom: { x: number; y: number } | null = null;
+  let rightPanned = false;
+  const onDown = (event: PointerEvent) => {
+    if (event.button !== 2) return activeCard.set(key);
+    event.stopPropagation();
+    rightFrom = { x: event.screenX, y: event.screenY };
+    rightPanned = false;
+    try {
+      (event.target as Element).setPointerCapture(event.pointerId);
+    } catch {
+      return;
+    }
+  };
+  const onMove = (event: PointerEvent) => {
+    if (!rightFrom) return;
+    event.stopPropagation();
+    const dx = event.screenX - rightFrom.x;
+    const dy = event.screenY - rightFrom.y;
+    if (!rightPanned && Math.hypot(dx, dy) < RIGHT_PAN_START) return;
+    rightPanned = true;
+    rightFrom = { x: event.screenX, y: event.screenY };
+    const camera = editor.getCamera();
+    editor.setCamera({ x: camera.x + dx / camera.z, y: camera.y + dy / camera.z, z: camera.z }, { immediate: true });
+  };
+  const onUp = (event: PointerEvent) => {
+    if (!rightFrom || event.button !== 2) return;
+    event.stopPropagation();
+    rightFrom = null;
+  };
+  const onMenu = (event: MouseEvent) => {
+    if (!rightPanned) return;
+    event.preventDefault();
+    event.stopPropagation();
+    rightPanned = false;
+  };
   const onKey = (event: KeyboardEvent) => {
     if (event.key === "Escape") activeCard.set(null);
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
@@ -109,11 +146,17 @@ function controlFrame(frame: HTMLIFrameElement, key: string): (() => void) | nul
   };
   win.addEventListener("wheel", onWheel, { passive: false });
   win.addEventListener("pointerdown", onDown, true);
+  win.addEventListener("pointermove", onMove, true);
+  win.addEventListener("pointerup", onUp, true);
+  win.addEventListener("contextmenu", onMenu, true);
   win.addEventListener("keydown", onKey, true);
   return () => {
     try {
       win.removeEventListener("wheel", onWheel);
       win.removeEventListener("pointerdown", onDown, true);
+      win.removeEventListener("pointermove", onMove, true);
+      win.removeEventListener("pointerup", onUp, true);
+      win.removeEventListener("contextmenu", onMenu, true);
       win.removeEventListener("keydown", onKey, true);
     } catch {
       return;
@@ -154,6 +197,7 @@ function SwapFrame({ src, sandbox, onFrame, title }: { src: string; sandbox?: st
 
 /** A same-site HTML frame: the board's wheel rules, the bound variables posted in, its content height measured. */
 function HtmlFrame({ src, card, onHeight, bound, page, onLoaded }: { src: string; card: Card; onHeight: (h: number) => void; bound: string[]; page: string; onLoaded?: () => void }) {
+  const editor = useEditor();
   const key = cardKey(card.page, card.id);
   const frame = useRef<HTMLIFrameElement | null>(null);
   const cleanup = useRef<(() => void) | null>(null);
@@ -178,7 +222,7 @@ function HtmlFrame({ src, card, onHeight, bound, page, onLoaded }: { src: string
       onFrame={(element) => {
         frame.current = element;
         cleanup.current?.();
-        cleanup.current = controlFrame(element, key);
+        cleanup.current = controlFrame(element, key, editor);
         post();
         onLoaded?.();
         try {
@@ -792,7 +836,7 @@ function FramedView({ shape, card }: { shape: CardShape; card: Card }) {
     };
   }, [open]);
   const bodyBox = (
-    <div ref={body} className={collapsed ? "card-body popout pane" : "card-body"} style={collapsed ? { height: card.h } : undefined} onPointerDown={(e) => (e.stopPropagation(), activeCard.set(key))}>
+    <div ref={body} className={collapsed ? "card-body popout pane" : "card-body"} style={collapsed ? { height: card.h } : undefined} onPointerDown={(e) => e.button !== 2 && (e.stopPropagation(), activeCard.set(key))}>
       <Body card={card} width={shape.props.w - (paper ? 0 : 2)} onHeight={setContent} />
     </div>
   );
