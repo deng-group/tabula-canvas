@@ -120,7 +120,8 @@ plan (`script`, `html`, `file`, `source`) are relative to the plan file.
 tabula apply plan.json             # prints what was made, changed, removed; pages are made first and take the plan's order
 tabula settle                      # load every page headless so each card takes the height of its content
 tabula outline                     # one line per card: id, kind, box, stack, step, link, state
-tabula check                       # overlaps, cut-off content, pages past the screen, broken links, failed or stale cards, unresolved values, missing files, citations; each with its fix; exit 1 if any
+tabula check                       # overlaps, cut-off content, the page past the screen, cards across a section, near-miss edges, uneven gaps, off-grid boxes, non-standard spans, broken links, failed or stale cards, unresolved values, missing files, citations; each with its fix; exit 1 if any (the user's own overlaps are listed apart and do not count)
+tabula space --at <card> --right N | --down N   # make room (below)
 tabula trace                       # each script card's script and inputs with their sha256, and the inputs changed since it ran
 tabula shot --page bands [--card energy]   # a PNG of the page or one card, as the user sees it
 ```
@@ -131,18 +132,52 @@ measured when a browser loads a page. Read `outline` and `check`, not `show`, un
 `shot` of every page before telling the user a board is done. `tabula page move <id> --before <id> | --last` reorders
 pages. A page must fit one screen: `"screen": {"w": 1440, "h": 810}` in `board.json` is the default `check` uses.
 
-## Placing cards
+## Placing cards: the page grid
 
-Never compute coordinates you do not need: `--below <card>`, `--right-of <card>` (`below`, `rightOf` in a plan), or
-`--stack <name>` (the foot of that column) place a card; `--gap` sets the space (24). Without any, a card goes below
-every card of the page. Width defaults to the anchor's (else 400). Height is never needed: every card takes the height
-of its content (HTML, table, image, text, paper), and the cards below it move to keep their gaps. `--fixed` keeps a set
-`--h` (charts, viewers that fill their frame); `tabula check` reports a fixed card whose content is cut off.
+Every board has a page grid (`"grid"` in `board.json`; `tabula migrate-grid` puts an older board on it): 12 columns of
+96 with 24 gutters and 12 margins tile the 1440-wide screen, and every y and height is a multiple of the 8-unit row.
+Column k (0-based) starts at x = 12 + 120 k; the columns repeat past the screen at the same pitch.
+
+| Span | Width | Use |
+|---|---|---|
+| 3 | 336 | a small chart, a term card, a narrow text block |
+| 4 | 456 | a cavitas panel (4 columns × at least 456 high), a standard chart |
+| 6 | 696 | a wide chart, a two-panel comparison |
+| 8 | 936 | a page headline, a long text block (keep its text at 560 or less) |
+| 12 | 1416 | a full-width section |
+
+- Your boxes snap to the grid: x to the nearest column line, y and h to the row, w to the nearest standard span. Give
+  spans and columns, not pixels you then hope survive.
+- You may not overlap a card. `card add`, `card set`, `apply` and `var add` refuse a box that would, naming the cards in
+  the way, the nearest free cell of the same size, and the `tabula space` command that makes room. A plan is checked as a
+  whole before anything is written, so it may pass through an overlap on its way to a clean end.
+- Make room with `tabula space --at <card> --right N` (every card and section right of that card whose rows meet its
+  rows moves N columns right) or `--down N` (every card below it whose columns meet its columns moves N rows down);
+  `--at col:N` or `--at row:N` moves everything past that line. A moved section takes its cards. Nothing else moves,
+  and the user can undo it in the browser.
+- The user's drags and resizes snap to the grid and may overlap: such a card is marked `"placed": "user"`, `outline`
+  says `user-placed`, and `check` lists its overlaps apart. Leave those cards where the user put them.
+- Reflow stays inside its container. A card takes the height of its content, but a card that grows pushes only the cards
+  of its own section (the section grows into free space below it) or its stack, never a neighbour that merely shares its
+  width. With no room below, it keeps its height, scrolls inside its cells, and `check` reports it `cut-off` with the
+  `tabula space --at <card> --down N` that frees it; it grows as soon as the room is there. So put a column of cards
+  whose heights come from their content in a stack, and leave room under a card that will grow.
+- `--below <card>`, `--right-of <card>` (`below`, `rightOf` in a plan) or `--stack <name>` (the foot of that column)
+  still place a card one gutter away; without any, a card goes below every card of the page. `--fixed` keeps a set `--h`
+  (charts, viewers that fill their frame).
+- Keep every position in the board's one plan file, and change the layout by changing the plan and re-applying it.
+
+Sources: Material Design's 12-column grid and 8 dp baseline (https://m2.material.io/design/layout/responsive-layout-grid.html),
+Tableau's tiled and floating items (https://help.tableau.com/current/pro/desktop/en-us/dashboards_organize_floatingandtiled.htm),
+Grafana's `gridPos` (https://grafana.com/docs/grafana/latest/visualizations/dashboards/build-dashboards/view-dashboard-json-model/),
+react-grid-layout's collision rules (https://github.com/react-grid-layout/react-grid-layout), the Nature figure guide
+(https://research-figure-guide.nature.com/figures/building-and-exporting-figure-panels/).
 
 - Columns: `tabula stack set <name> a,b,c [--gap 24]` lines cards up in that order; `tabula stack rm <name>` frees them.
   `tabula arrange a,b,c,d,e --columns 2` deals cards into columns, each into the shortest (a masonry layout).
-- Sections: `tabula section add <id> --title "..." --x --y --w --h` draws a titled region behind cards; moving it moves
-  the cards inside.
+- Sections: `tabula section add <id> --title "..." --x --y --w --h` draws a titled region behind cards; moving it (by a
+  drag, `section set --x --y` or `space`) moves the cards inside, and a card that grows inside it moves only its cards.
+  `check` reports a card that lies partly inside a section (`crosses-section`).
 - Arrows: `tabula arrow add <from> <to> [--title label]`, `tabula arrow rm <id>` (ids in `outline`).
 - Threads: `tabula thread add <id> --title T [--after THREAD | --first] [--page P]` makes a column (a topic or subtopic) with its title as a header; `thread set <id> --title T`, `thread rm <id>` (its items go to the thread before it), `thread move <id> --after THREAD | --first`. Along y a thread holds an ordered list of items: a group, or a card in no group (a group of one); put one there with `tabula group add ... --thread T [--after ITEM]`, `group move <id> --thread T [--after ITEM]` or `card set <id> --thread T [--after ITEM]`. The server places everything (x from the thread order and each thread's widest item; y from the item order; a group's frame fits around its cards, which keep their places relative to each other): a card that grows pushes only its group, only the items below it in the same thread move, and a thread that widens moves the threads to its right. A card in a thread refuses `--x`/`--y`. A page without threads keeps free placement; on a threaded page every card in no group is adopted into the last thread. A plan takes `"threads": [{"id": "t1", "title": "...", "groups": ["g1", "card-id"]}]` per page, in order, and `--prune` removes the threads the plan no longer lists. `outline` shows thread > group > card; `check` reports no overlap between items laid out by threads. Browser: drag a group (the items around it slide aside live) or a thread header; Alt+Left/Right moves the selected group between threads, Alt+Up/Down within its thread. Use threads to keep a large board tidy: one thread per topic, one group per figure-with-its-note. References: Figma auto layout (https://help.figma.com/hc/en-us/articles/360040451373), react-grid-layout (https://github.com/react-grid-layout/react-grid-layout).
 - Stacks keep their stored order (`stack set`, `arrange` and a drag within the column write it), so moving the head card moves the column and never puts a member above its heading. `tabula settle` measures every card, also those far outside the viewport.
@@ -161,6 +196,7 @@ of its content (HTML, table, image, text, paper), and the cards below it move to
 | script | `card add <id> --script s.py` | its output: chart, table, image or HTML (below) |
 | static page | `card add <id> --html page.html` | an HTML file, followed: the card reloads when the file changes |
 | text | `text add <id> --text "<markdown>"` or `--file notes.md` | Markdown with citations (below); `--file` follows the file |
+| code | `code add <id> --file script.py` or `--text "<code>" --lang python` | the code highlighted under its file's name (highlight.js); `--file` follows the file; the language comes from the extension or `--lang` |
 | embed | `embed add <id> --file x.pdf` or `--url <address>` | a PDF, image, video, YouTube video, or a link preview of any page |
 | paper | `paper add <id> --cite <any citation form>` | the full reference, its DOI and the library PDF |
 | button | `button add <id> --label "..." --link <target>` | one click goes to the target |
@@ -284,11 +320,13 @@ stops working when the server restarts; run `tabula link` again for the new one.
 A science board discusses one question the way a mood board does: pictures and charts first, each with a short claim,
 spread over one-screen pages the user walks with the buttons. These rules come from the user's own boards:
 
-- Every page opens with a claim headline (what the page shows, stated as a fact), at 0,0, 920 wide, and a black
-  `Next: ...` button card at 960,0, 440 wide, linking to the next page. The user prefers the button to a text link.
-- One grid on every page: three columns of 440 with 40 between (x 0, 480, 960); content starts at y 64. Text cards are
-  at most 560 wide (65-75 characters a line). A page stays inside 1440 x 810; more content is another page.
-- Cards that sit side by side and belong together (two structures, two charts) are 8 apart, not 40.
+- Every page opens with a claim headline (what the page shows, stated as a fact), at 12,0, 8 columns (936) wide, and a
+  black `Next: ...` button card at 972,0, 4 columns (456) wide, linking to the next page. The user prefers the button to
+  a text link.
+- The page grid on every page: three columns of span 4 (x 12, 492, 972, 456 wide) or two of span 6 (x 12, 732); content
+  starts at y 64. Text cards are at most 560 wide (65-75 characters a line). A page stays inside 1440 x 810; more content
+  is another page.
+- Cards that sit side by side are one gutter (24) apart; `check` reports another gap between neighbours.
 - The first page holds the question (one sentence, one unknown), the structures it is about, the premise and the answer
   found, and a term card for each key term (what it means in plain words, its numbers).
 - Published measurements, published calculations, our results and our estimates are separate blocks; an estimate never

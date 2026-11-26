@@ -98,7 +98,7 @@ export class Events {
 }
 
 /** A file from inside `root`, or 404. With `fallback`, any path that is no file gets `index.html` (the web app's routes). */
-export function sendFile(res: ServerResponse, root: string, relative: string, fallback = false): void {
+export function sendFile(res: ServerResponse, root: string, relative: string, fallback = false, cache = "no-cache"): void {
   const full = resolve(root, relative);
   const inside = full === resolve(root) || full.startsWith(resolve(root) + sep);
   let target = inside && existsSync(full) && statSync(full).isFile() ? full : null;
@@ -108,23 +108,26 @@ export function sendFile(res: ServerResponse, root: string, relative: string, fa
     res.end(fallback ? `the web app is not built: cd ${resolve(root, "..")} && bunx vite build\n` : "not found\n");
     return;
   }
-  res.writeHead(200, { "content-type": TYPES[extname(target)] ?? "application/octet-stream", "cache-control": "no-cache" });
+  res.writeHead(200, { "content-type": TYPES[extname(target)] ?? "application/octet-stream", "cache-control": cache });
   createReadStream(target).pipe(res);
 }
 
 /** Put first in every HTML page a card frame loads: WebGL keeps its last drawn picture, so the board can copy a frame's view into the card's poster when the frame is put to sleep. */
 const KEEP_DRAWN = `<script>(function(){var own=HTMLCanvasElement.prototype.getContext;HTMLCanvasElement.prototype.getContext=function(kind,options){if(kind==="webgl"||kind==="webgl2"||kind==="experimental-webgl")options=Object.assign({},options,{preserveDrawingBuffer:true});return own.call(this,kind,options);};})();</script>`;
 
+/** What a content-addressed file (a card's output, whose folder is named by the hash of what made it) may be cached for: a frame put to sleep and woken again loads from the browser's cache. */
+export const IMMUTABLE = "private, max-age=604800, immutable";
+
 /** A file for a card frame: like `sendFile`, with an HTML page given the KEEP_DRAWN script ahead of its own. */
-export function sendFrameFile(res: ServerResponse, root: string, relative: string): void {
+export function sendFrameFile(res: ServerResponse, root: string, relative: string, cache = "no-cache"): void {
   const full = resolve(root, relative);
   const inside = full === resolve(root) || full.startsWith(resolve(root) + sep);
   const isHtml = extname(full) === ".html" || extname(full) === ".htm";
-  if (!inside || !isHtml || !existsSync(full) || !statSync(full).isFile()) return sendFile(res, root, relative);
+  if (!inside || !isHtml || !existsSync(full) || !statSync(full).isFile()) return sendFile(res, root, relative, false, cache);
   const page = readFileSync(full, "utf8");
   const head = /<head[^>]*>/i.exec(page) ?? /<!doctype[^>]*>/i.exec(page);
   const at = head ? head.index + head[0].length : 0;
-  res.writeHead(200, { "content-type": TYPES[".html"]!, "cache-control": "no-cache" });
+  res.writeHead(200, { "content-type": TYPES[".html"]!, "cache-control": cache });
   res.end(page.slice(0, at) + KEEP_DRAWN + page.slice(at));
 }
 

@@ -4,7 +4,11 @@
  * a section, a paper. The title bar drags a card; the body belongs to its content.
  *
  * The wheel, the pinch and a right-button drag belong to the board: over any card they move and zoom the canvas, also
- * over an HTML frame, whose wheel events are passed up to the canvas and whose right-button drags pan it. Clicking into a card hands it the wheel (a blue outline shows it)
+ * over an HTML frame, whose wheel events are passed up to the canvas and whose right-button drags pan it. A smart card
+ * is the exception: over a drawing surface in a frame (a canvas: a cavitas viewer, a WebGL plot), or wherever the
+ * frame's page takes the wheel itself, the wheel, the pinch and the right button belong to the card, so rotating,
+ * panning and zooming a structure never moves the board. A wheel gesture that began on the board stays the board's
+ * while it lasts, even as a smart card slides under the pointer. Clicking into a card hands it the wheel (a blue outline shows it)
  * until the pointer leaves the card or Escape is pressed; clicks always reach the content, so links and buttons work
  * at once. A frame from another site (YouTube, a PDF viewer) cannot pass its wheel up, so a clear shield lies over it
  * until it is clicked.
@@ -14,12 +18,14 @@
  */
 import { ChevronDown, Link2 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { BaseBoxShapeUtil, HTMLContainer, T, useEditor, useValue, type Editor, type RecordProps, type TLShape } from "tldraw";
+import { BaseBoxShapeUtil, HTMLContainer, resizeBox, T, useEditor, useValue, type Editor, type RecordProps, type TLResizeInfo, type TLShape } from "tldraw";
+import { columnAt, columnX, spanOf, spanWidth, toRow, type Grid } from "../../src/core/grid";
 import { embedSource, fillValues } from "../../src/core/refs";
 import { ChartView } from "./Chart";
+import { CodeView } from "./Code";
 import { Control } from "./Controls";
 import { MarkdownView, MathText } from "./Markdown";
-import { activeCard, addCard, searching, BASE, board, cardKey, figureNumber, cardStates, citations, fitCard, openPopouts, PREFIX, preview, READ_ONLY, reportOverflow, saveCard, shapeIdOf, values, type Card, type CardOutput, type Citation, type Preview } from "./model";
+import { activeCard, addCard, boardWheel, pointerAt, searching, smartGestures, warmAllPages, BASE, board, cardKey, figureNumber, cardStates, citations, fitCard, openPopouts, PREFIX, preview, READ_ONLY, reportOverflow, saveCard, shapeIdOf, values, type Card, type CardOutput, type Citation, type Preview } from "./model";
 import { enterGroup } from "./groups";
 import { followLink } from "./navigate";
 import { pushUndo } from "./undo";
@@ -43,6 +49,13 @@ const measuring = !READ_ONLY && (!SHOT || SETTLE);
 
 /** While the server measures every card headless (`tabula settle`), nothing is culled, so a card far off the screen is measured too. */
 export const SETTLING = SETTLE;
+
+/** The grid a card on this page snaps to: the board's, unless the page is laid out by threads. */
+function gridFor(page: string): Grid | null {
+  const current = board.get();
+  if (!current?.grid || current.pages.find((p) => p.id === page)?.threads?.length) return null;
+  return current.grid;
+}
 
 const findCard = (page: string, id: string): Card | undefined => board.get()?.pages.find((p) => p.id === page)?.cards.find((c) => c.id === id);
 
@@ -70,7 +83,20 @@ function useFit(card: Card | undefined, measure: () => number | null, chrome: nu
 /** How far (screen px) a right-button press must move before it pans the board instead of opening the menu. */
 const RIGHT_PAN_START = 4;
 
-/** Pass a same-site frame's wheel to the canvas unless its card is the active one, keep its scrolls from reaching the page, make a click in it activate the card, and let a right-button drag in it pan the board as it does on the canvas. */
+/** How long (ms) after the board's last wheel event a wheel gesture still belongs to the board. */
+const WHEEL_LATCH = 250;
+
+/** Whether a point of a frame's page lies over a drawing surface (a canvas), which takes the wheel and the right button itself. */
+function overDrawing(doc: Document, x: number, y: number): boolean {
+  for (const element of doc.elementsFromPoint(x, y)) if (element.tagName === "CANVAS") return true;
+  return false;
+}
+
+/**
+ * Pass a same-site frame's wheel to the canvas unless its card is the active one or the wheel is the smart card's own,
+ * keep its scrolls from reaching the page, make a click in it activate the card, and let a right-button drag in it pan
+ * the board as it does on the canvas, except over a drawing surface, where the card's page gets the right button.
+ */
 function controlFrame(frame: HTMLIFrameElement, key: string, editor: Editor): (() => void) | null {
   let doc: Document | null = null;
   try {
@@ -82,9 +108,12 @@ function controlFrame(frame: HTMLIFrameElement, key: string, editor: Editor): ((
   if (!doc || !win) return null;
   doc.documentElement.style.overscrollBehavior = "none";
   const onWheel = (event: WheelEvent) => {
+    const latched = performance.now() - boardWheel.at < WHEEL_LATCH;
+    const own = !latched && smartGestures.get().wheel && (event.defaultPrevented || overDrawing(doc!, event.clientX, event.clientY));
     if (event.ctrlKey || event.metaKey) event.preventDefault();
-    if (activeCard.get() === key) return;
+    if (own || (!latched && activeCard.get() === key)) return;
     event.preventDefault();
+    boardWheel.at = performance.now();
     const rect = frame.getBoundingClientRect();
     const scale = rect.width / (frame.clientWidth || rect.width);
     frame.dispatchEvent(
@@ -107,6 +136,7 @@ function controlFrame(frame: HTMLIFrameElement, key: string, editor: Editor): ((
   let rightPanned = false;
   const onDown = (event: PointerEvent) => {
     if (event.button !== 2) return activeCard.set(key);
+    if (smartGestures.get().right && overDrawing(doc!, event.clientX, event.clientY)) return;
     event.stopPropagation();
     rightFrom = { x: event.screenX, y: event.screenY };
     rightPanned = false;
@@ -248,8 +278,13 @@ function HtmlFrame({ src, card, onHeight, bound, page, onLoaded }: { src: string
 
 const NEAR_VIEWPORTS = 0.5;
 const SMALL_ON_SCREEN = 200;
-const HOVER_DELAY = 60;
-const IDLE_AFTER_TOUCH = 1500;
+const HOVER_DELAY = 0;
+const IDLE_AFTER_TOUCH = 4000;
+/** How near (screen px) the pointer comes to a card before its frame wakes, so it is live by the time the pointer is over it. */
+const APPROACH = 120;
+/** How many frames the warm-up keeps live on the screen besides the ones under or near the pointer, and how often (ms) it wakes the next one. */
+const MAX_WARM = 6;
+const WARM_EVERY = 80;
 const IDLE_AFTER_MEASURE = 400;
 const MEASURE_STEADY = 600;
 const SNAPSHOT_WAIT = 250;
@@ -267,6 +302,56 @@ function boardMoving(editor: Editor): boolean {
 function whenIdle(run: () => void): void {
   if ("requestIdleCallback" in window) requestIdleCallback(run, { timeout: 500 });
   else setTimeout(run, 0);
+}
+
+/**
+ * The warm-up: every frame on screen and big enough to read asks to go live once the board stops, and is woken one at a
+ * time, nearest the pointer first, up to MAX_WARM at once, so a viewer is usually live before the pointer reaches it.
+ */
+const warmWaiting = new Map<string, { distance: () => number; grant: () => void }>();
+const warmGranted = new Set<string>();
+let warmTimer: ReturnType<typeof setTimeout> | undefined;
+
+function askWarm(key: string, distance: () => number, grant: () => void): void {
+  if (warmGranted.has(key)) return grant();
+  warmWaiting.set(key, { distance, grant });
+  pumpWarm();
+}
+
+function dropWarm(key: string): void {
+  warmWaiting.delete(key);
+  if (warmGranted.delete(key)) pumpWarm();
+}
+
+function pumpWarm(): void {
+  if (warmTimer !== undefined) return;
+  warmTimer = setTimeout(() => {
+    warmTimer = undefined;
+    if (!warmWaiting.size || warmGranted.size >= MAX_WARM) return;
+    let nearest: string | null = null;
+    let best = Infinity;
+    for (const [key, entry] of warmWaiting) {
+      const distance = entry.distance();
+      if (distance < best) {
+        best = distance;
+        nearest = key;
+      }
+    }
+    if (nearest === null) return;
+    const entry = warmWaiting.get(nearest)!;
+    warmWaiting.delete(nearest);
+    warmGranted.add(nearest);
+    entry.grant();
+    pumpWarm();
+  }, WARM_EVERY);
+}
+
+/** Fetch a frame's page ahead of its mount, once, so the mount reads it from the browser's cache. */
+const prefetched = new Set<string>();
+function prefetch(src: string): void {
+  if (prefetched.has(src)) return;
+  prefetched.add(src);
+  void fetch(src, { priority: "low" } as RequestInit).catch(() => prefetched.delete(src));
 }
 
 /** Frames whose height has been measured in this page, by card and address, so an untouched card is mounted for that once only. */
@@ -402,6 +487,49 @@ function PosterFrame({ src, card, onHeight }: { src: string; card: Card; onHeigh
     [card.page, card.id],
   );
   const small = useValue("small on screen", () => card.w * editor.getZoomLevel() < SMALL_ON_SCREEN, [card.w]);
+  const onScreen = useValue(
+    "on screen",
+    () => {
+      const bounds = editor.getShapePageBounds(shapeIdOf(card.page, card.id));
+      const view = editor.getViewportPageBounds();
+      return !!bounds && bounds.maxX > view.minX && bounds.minX < view.maxX && bounds.maxY > view.minY && bounds.minY < view.maxY;
+    },
+    [card.page, card.id],
+  );
+  const approaching = useValue(
+    "pointer approaching",
+    () => {
+      const at = pointerAt.get();
+      const bounds = editor.getShapePageBounds(shapeIdOf(card.page, card.id));
+      if (!at || !bounds) return false;
+      const reach = APPROACH / editor.getZoomLevel();
+      return at.x > bounds.minX - reach && at.x < bounds.maxX + reach && at.y > bounds.minY - reach && at.y < bounds.maxY + reach;
+    },
+    [card.page, card.id],
+  );
+  const [granted, setGranted] = useState(false);
+  const warmAll = useValue("warm every card", () => warmAllPages.get().includes(card.page), [card.page]);
+  const warmable = near && onScreen && !small && !SETTLE && !SHOT;
+  useEffect(() => {
+    if (!warmable) {
+      dropWarm(key);
+      setGranted(false);
+      return;
+    }
+    askWarm(
+      key,
+      () => {
+        const bounds = editor.getShapePageBounds(shapeIdOf(card.page, card.id));
+        const at = pointerAt.get() ?? editor.getViewportPageBounds().center;
+        return bounds ? Math.hypot(bounds.center.x - at.x, bounds.center.y - at.y) : Infinity;
+      },
+      () => setGranted(true),
+    );
+  }, [warmable]);
+  useEffect(() => () => dropWarm(key), []);
+  useEffect(() => {
+    if (near && !small) prefetch(src);
+  }, [near, small, src]);
   const moving = useValue("board moving", () => boardMoving(editor), [editor]);
   const prominent = useValue(
     "large and in view",
@@ -428,18 +556,18 @@ function PosterFrame({ src, card, onHeight }: { src: string; card: Card; onHeigh
       element.removeEventListener("pointerleave", leave);
     };
   }, []);
-  const interacting = hovering || active;
+  const interacting = hovering || active || approaching;
   if (interacting) touched.current = true;
   const unmeasured = measuring && !card.fixed && !measured.has(`${key}|${src}`);
   const forcedLive = SHOT || SETTLE;
-  const wanted = SETTLE || (near && (forcedLive || broken || unmeasured || prominent || (!small && interacting)));
+  const wanted = SETTLE || warmAll || (near && (forcedLive || broken || unmeasured || prominent || granted || (!small && interacting)));
   useEffect(() => {
     if (moving && !SETTLE) return;
     if (wanted) {
       const timer = setTimeout(() => setMounted(true), forcedLive || active || unmeasured || broken ? 0 : HOVER_DELAY);
       return () => clearTimeout(timer);
     }
-    if (!mounted || prominent) return;
+    if (!mounted || prominent || granted || warmAll) return;
     const leaving = !near || small;
     const timer = setTimeout(
       () => {
@@ -457,7 +585,7 @@ function PosterFrame({ src, card, onHeight }: { src: string; card: Card; onHeigh
       leaving ? 0 : touched.current ? IDLE_AFTER_TOUCH : IDLE_AFTER_MEASURE,
     );
     return () => clearTimeout(timer);
-  }, [wanted, mounted, near, small, prominent, active, unmeasured, broken, moving]);
+  }, [wanted, mounted, near, small, prominent, active, unmeasured, broken, moving, granted, warmAll]);
   const kept = snapshots.get(key);
   const picture = kept?.src === src ? kept.png : `${BASE}/posters/${card.page}/${card.id}.png?v=${encodeURIComponent(src)}-${card.w}x${card.h}`;
   const showPoster = !forcedLive && !broken;
@@ -684,7 +812,7 @@ function TextView({ shape, card }: { shape: CardShape; card: Card }) {
     if (words.current) setHeight(words.current.offsetHeight);
   };
   return (
-    <HTMLContainer className={editing ? "text-card editing" : "text-card"} style={{ width: shape.props.w, height: shape.props.h }}>
+    <HTMLContainer className={`text-card${editing ? " editing" : ""}${card.code !== undefined ? " code-card" : ""}`} style={{ width: shape.props.w, height: shape.props.h }}>
       {editing ? (
         <textarea
           ref={box}
@@ -703,7 +831,13 @@ function TextView({ shape, card }: { shape: CardShape; card: Card }) {
         />
       ) : (
         <div ref={words} className="text-words">
-          {card.text ? <MarkdownView text={filled} onFollow={(target) => followLink(editor, target)} onPlace={READ_ONLY ? null : (key) => placePaper(card, key)} onRendered={measure} /> : <span className="card-empty">Double-click to write</span>}
+          {card.code !== undefined ? (
+            <CodeView code={card.text ?? ""} language={card.code} caption={card.title || (card.source ? card.source.split("/").pop()! : card.code)} onRendered={measure} />
+          ) : card.text ? (
+            <MarkdownView text={filled} onFollow={(target) => followLink(editor, target)} onPlace={READ_ONLY ? null : (key) => placePaper(card, key)} onRendered={measure} />
+          ) : (
+            <span className="card-empty">Double-click to write</span>
+          )}
           {card.link ? <LinkButton editor={editor} link={card.link} floating /> : null}
         </div>
       )}
@@ -842,7 +976,7 @@ function FramedView({ shape, card }: { shape: CardShape; card: Card }) {
     </div>
   );
   return (
-    <HTMLContainer className={`card${active ? " active" : ""}${collapsed ? " collapsed" : ""}${open ? " open" : ""}`} data-card={card.id} style={{ width: shape.props.w, height: shape.props.h }}>
+    <HTMLContainer className={`card${active ? " active" : ""}${collapsed ? " collapsed" : ""}${open ? " open" : ""}${!collapsed && !card.fixed && content !== null && content + chrome > card.h + 2 ? " cut-off" : ""}`} data-card={card.id} style={{ width: shape.props.w, height: shape.props.h }}>
       <div ref={container} className="card-inner">
         <div className="card-title" style={{ height: TITLE_BAR }} {...click}>
           {card.step ? <span className="card-step">{card.step}</span> : null}
@@ -897,6 +1031,26 @@ export class CardShapeUtil extends BaseBoxShapeUtil<CardShape> {
 
   override isAspectRatioLocked() {
     return false;
+  }
+
+  /** On a grid board a dragged card's left edge follows the column lines and its top the rows (a page laid out by threads places its own cards). */
+  override onTranslate(_initial: CardShape, current: CardShape) {
+    const grid = gridFor(current.props.page);
+    if (!grid) return;
+    return { ...current, x: columnX(grid, columnAt(grid, current.x)), y: toRow(grid, current.y) };
+  }
+
+  override onResize(shape: CardShape, info: TLResizeInfo<CardShape>) {
+    const resized = resizeBox(shape, info);
+    const grid = gridFor(shape.props.page);
+    if (!grid) return resized;
+    const right = resized.x + resized.props.w;
+    const x = columnX(grid, columnAt(grid, resized.x));
+    const w = spanWidth(grid, spanOf(grid, info.handle.includes("left") ? right - x : resized.props.w));
+    const bottom = resized.y + resized.props.h;
+    const y = toRow(grid, resized.y);
+    const h = Math.max(grid.row, toRow(grid, info.handle.includes("top") ? bottom - y : resized.props.h));
+    return { ...resized, x: info.handle.includes("left") ? x : resized.x, y, props: { ...resized.props, w, h } };
   }
 
   override component(shape: CardShape) {

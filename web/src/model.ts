@@ -3,6 +3,7 @@
  * calls that change it on the server.
  */
 import { atom, type TLPageId, type TLShapeId } from "tldraw";
+import type { Grid } from "../../src/core/grid";
 
 export type Variable = { type: "number"; min: number; max: number; step: number; value: number } | { type: "choice"; options: string[]; value: string };
 
@@ -40,8 +41,12 @@ export interface Card {
   section?: boolean;
   cite?: string;
   source?: string;
+  /** A code block's language: the text shows highlighted instead of as Markdown. */
+  code?: string;
   step?: number;
   stack?: string;
+  /** "user": put where it is by the user's hand, so it may overlap others. */
+  placed?: "user";
   /** When the file the card shows last changed (ms), so its frame reloads then and only then. */
   version?: number | null;
   state: CardState;
@@ -90,6 +95,8 @@ export interface Board {
   pages: Page[];
   look?: "cards" | "paper";
   figureNumbers?: boolean;
+  /** The page grid a drag or resize snaps to (src/core/grid.ts); null on a board placed freely. */
+  grid?: Grid | null;
 }
 
 const isFigure = (card: Card) => card.text === undefined && card.control === undefined && card.button === undefined && !card.section;
@@ -160,6 +167,54 @@ export const problem = atom<string | null>("problem", null);
 export const openComment = atom<string | null>("openComment", null);
 /** The card the user clicked into: it keeps the wheel and the pinch until the pointer leaves it or Escape is pressed. */
 export const activeCard = atom<string | null>("activeCard", null);
+/** Where the pointer is on the page, for waking a card's frame as the pointer comes near it. */
+export const pointerAt = atom<{ x: number; y: number } | null>("pointerAt", null);
+/** The pages of this board whose every card is kept warm (its frame live), as the right panel's settings set them; remembered per browser. */
+const WARM_KEY = `tabula.warm-all.${TOKEN ?? "home"}`;
+function storedWarm(): string[] {
+  try {
+    return JSON.parse(localStorage.getItem(WARM_KEY) ?? "[]") as string[];
+  } catch {
+    return [];
+  }
+}
+export const warmAllPages = atom<string[]>("warmAllPages", storedWarm());
+
+/** Which gestures a smart card (a drawing in an HTML card: a cavitas viewer, a WebGL plot) keeps for itself instead of passing to the board; remembered per browser. */
+export interface SmartGestures {
+  wheel: boolean;
+  right: boolean;
+}
+const GESTURES_KEY = "tabula.smart-gestures";
+function storedGestures(): SmartGestures {
+  try {
+    return { wheel: true, right: true, ...(JSON.parse(localStorage.getItem(GESTURES_KEY) ?? "{}") as Partial<SmartGestures>) };
+  } catch {
+    return { wheel: true, right: true };
+  }
+}
+export const smartGestures = atom<SmartGestures>("smartGestures", storedGestures());
+export function setSmartGesture(gesture: keyof SmartGestures, kept: boolean): void {
+  const next = { ...smartGestures.get(), [gesture]: kept };
+  smartGestures.set(next);
+  try {
+    localStorage.setItem(GESTURES_KEY, JSON.stringify(next));
+  } catch {
+    return;
+  }
+}
+export function setWarmAll(page: string, on: boolean): void {
+  const next = warmAllPages.get().filter((p) => p !== page);
+  if (on) next.push(page);
+  warmAllPages.set(next);
+  try {
+    localStorage.setItem(WARM_KEY, JSON.stringify(next));
+  } catch {
+    return;
+  }
+}
+/** When the board last took a wheel event (performance.now()): a wheel gesture that began on the board stays the board's while it lasts. */
+export const boardWheel = { at: 0 };
 /** The collapsed cards whose popout is open. */
 export const openPopouts = atom<string[]>("openPopouts", []);
 export const searching = atom<boolean>("searching", false);
@@ -348,13 +403,13 @@ export async function uploadFile(page: string, file: File, at: { x: number; y: n
 export const saveVariable = (page: string, name: string, value: number | string) => call("PUT", `/api/pages/${page}/variables/${name}`, { value, from: TAB });
 
 export const addTextCard = (page: string, id: string, x: number, y: number, text: string) =>
-  call("POST", `/api/pages/${page}/cards`, { id, x, y, w: 260, h: 90, text });
+  call("POST", `/api/pages/${page}/cards`, { id, x, y, w: 260, h: 90, text, from: TAB });
 
 export function addControl(page: string, name: string, at: { x: number; y: number }) {
   const taken = new Set(board.get()?.pages.find((p) => p.id === page)?.cards.map((c) => c.id) ?? []);
   let id = `control-${name}`;
   for (let n = 2; taken.has(id); n++) id = `control-${name}-${n}`;
-  return call("POST", `/api/pages/${page}/cards`, { id, control: name, x: Math.round(at.x - 210), y: Math.round(at.y - 32), w: 420, h: 64 });
+  return call("POST", `/api/pages/${page}/cards`, { id, control: name, x: Math.round(at.x - 210), y: Math.round(at.y - 32), w: 420, h: 64, from: TAB });
 }
 
 export const deletePage = (id: string) => call("DELETE", `/api/pages/${id}`);

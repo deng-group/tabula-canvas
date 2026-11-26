@@ -3,6 +3,7 @@
  * `page.json`, and one folder per card holding `card.json` and the card's script (README, "The board on disk").
  */
 import { z } from "zod";
+import { gridSpec } from "./grid.js";
 export { BARE_CITATION, canonicalKey, CITATION_GROUP, citationsIn, embedSource, fillValues, groupKeys, LINK_TARGETS, parseLink, type LinkTarget } from "./refs.js";
 
 export const ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
@@ -38,6 +39,8 @@ export const boardFile = z
     look: z.enum(["cards", "paper"]).optional(),
     /** Number the captions of figure cards (charts, images, viewers, tables, embeds) "Fig. 1.", "Fig. 2." across the board, in page order and by position. */
     figureNumbers: z.boolean().optional(),
+    /** The page grid (src/core/grid.ts): agents' boxes snap to it and may not overlap; the user's drags snap to it and may. A board without one keeps free placement. */
+    grid: gridSpec.optional(),
   })
   .strict();
 export const SCREEN = { w: 1440, h: 810 };
@@ -100,12 +103,16 @@ export const cardFile = z
     section: z.boolean().optional(),
     /** A paper card: any citation form (DOI, arXiv, PMID, ISBN, BibTeX key, paperbank id), shown as its full reference. */
     cite: z.string().min(1).optional(),
+    /** A code block: the language of the text block's words (python, typescript, bash, json, ...), shown highlighted in a monospace face instead of as Markdown; with `source` it shows and follows that file. */
+    code: z.string().min(1).optional(),
     /** A Markdown file a text block shows and follows: the block changes when the file does. */
     source: z.string().min(1).optional(),
     /** The card's place in the page's reading order: the arrow keys step through the cards by it. */
     step: z.number().int().positive().optional(),
     /** The column stack the card sits in (the page's `stacks`). */
     stack: id.optional(),
+    /** "user": the user put this card where it is by hand (a drag, a resize, a drop), so it may overlap others and agents leave it alone. */
+    placed: z.literal("user").optional(),
   })
   .strict()
   .refine((c) => [c.text, c.control, c.embed, c.button, c.section || undefined, c.cite].filter((kind) => kind !== undefined).length <= 1, {
@@ -116,7 +123,8 @@ export const cardFile = z
   })
   .refine((c) => c.button === undefined || c.link !== undefined, { message: "a button needs a link" })
   .refine((c) => !c.collapsed || runs(c) || c.embed !== undefined || c.cite !== undefined, { message: "only a script card, an embed or a paper can be collapsed" })
-  .refine((c) => c.source === undefined || c.text !== undefined, { message: "only a text block follows a source file" });
+  .refine((c) => c.source === undefined || c.text !== undefined, { message: "only a text block follows a source file" })
+  .refine((c) => c.code === undefined || c.text !== undefined, { message: "a code block is a text block: it has text or a source file" });
 export type CardFile = z.infer<typeof cardFile>;
 
 

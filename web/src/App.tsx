@@ -9,13 +9,15 @@
  * card where it fell; a pasted address becomes an embed, a pasted DOI a paper, pasted words a text block.
  */
 import { useEffect, useState } from "react";
-import { Tldraw, toRichText, useValue, type Editor, type TLShapeId } from "tldraw";
+import { Tldraw, toRichText, useEditor, useValue, type Editor, type TLGridProps, type TLShapeId } from "tldraw";
 import "tldraw/tldraw.css";
 import { CARD, CardShapeUtil, COLLAPSED_H, freeId, type CardShape } from "./CardShape";
 import { CommentLayer } from "./Comments";
 import {
   activeCard,
   addCard,
+  boardWheel,
+  pointerAt,
   arrowIdOf,
   BASE,
   board,
@@ -103,6 +105,26 @@ const VIEW_KEY = `tabula.view.${TOKEN}`;
 /** Make tldraw's pages, cards and arrows match the board, without recording any of it as the user's change. */
 function mirror(editor: Editor, loaded: Board): void {
   unlocked(editor, () => mirrorUnlocked(editor, loaded));
+  applyBoardGrid(editor, loaded.grid);
+}
+
+/** The board's columns, drawn faintly only while a card is moved or resized, in place of tldraw's dot grid. */
+function GridGuides({ x, z }: TLGridProps) {
+  const editor = useEditor();
+  const grid = useValue("grid", () => board.get()?.grid ?? null, []);
+  const dragging = useValue("dragging", () => editor.isInAny("select.translating", "select.resizing"), [editor]);
+  if (!grid || !dragging) return null;
+  const width = editor.getViewportScreenBounds().w;
+  const pitch = grid.column + grid.gutter;
+  const first = Math.floor((-x - grid.margin) / pitch) - 1;
+  const last = Math.ceil((width / z - x - grid.margin) / pitch) + 1;
+  const bands = [];
+  for (let k = first; k <= last; k++) bands.push(<rect key={k} x={(grid.margin + k * pitch + x) * z} y={0} width={grid.column * z} height="100%" />);
+  return (
+    <svg className="tl-grid grid-guides" aria-hidden="true">
+      {bands}
+    </svg>
+  );
 }
 
 function mirrorUnlocked(editor: Editor, loaded: Board): void {
@@ -191,6 +213,18 @@ function listen(editor: Editor): () => void {
     }
     if (event.type === "variable" && event.from !== TAB) setValue(event.page, event.name, event.variable.value);
     if (event.type === "comment") void loadComments();
+    if (event.type === "spaced") {
+      const moves = event.moved as { id: string; from: { x: number; y: number }; to: { x: number; y: number } }[];
+      const page = event.page as string;
+      pushUndo({
+        undo: () => {
+          for (const move of moves) void saveCard(page, move.id, { ...move.from, from: "undo" });
+        },
+        redo: () => {
+          for (const move of moves) void saveCard(page, move.id, { ...move.to, from: "undo" });
+        },
+      });
+    }
   };
   events.onerror = () => {
     lost = true;
@@ -210,6 +244,31 @@ function listen(editor: Editor): () => void {
  * Holding Cmd/Ctrl during the drag turns snapping off (tldraw keeps Alt for its own use).
  */
 const SNAP_BLUE = "#0a84ff";
+
+/** Follow the pointer on the page, for the frames that wake as it comes near them. */
+function trackPointer(editor: Editor): () => void {
+  let frame = 0;
+  let last: PointerEvent | null = null;
+  const onMove = (event: PointerEvent) => {
+    last = event;
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      if (last) pointerAt.set(editor.screenToPage({ x: last.clientX, y: last.clientY }));
+    });
+  };
+  addEventListener("pointermove", onMove, { capture: true, passive: true });
+  return () => {
+    removeEventListener("pointermove", onMove, { capture: true });
+    cancelAnimationFrame(frame);
+  };
+}
+
+/** On a board with a grid, tldraw's grid mode on with the board's row as its step; the column guides draw while a card moves (GridGuides). */
+function applyBoardGrid(editor: Editor, grid: Board["grid"]): void {
+  editor.updateInstanceState({ isGridMode: !!grid });
+  if (grid) editor.updateDocumentSettings({ gridSize: grid.row });
+}
 
 function alignWhileDragging(editor: Editor): void {
   editor.user.updateUserPreferences({ isSnapMode: true });
@@ -339,6 +398,7 @@ function wheelAlwaysMovesBoard(editor: Editor): () => void {
   const onWheel = (event: WheelEvent) => {
     if (event.ctrlKey || event.metaKey) event.preventDefault();
     if (activeCard.get() || !(event.target as Element | null)?.closest?.(".tl-canvas")) return;
+    boardWheel.at = performance.now();
     if (!editor.getInstanceState().isFocused) editor.updateInstanceState({ isFocused: true });
   };
   const onGesture = (event: Event) => event.preventDefault();
@@ -468,7 +528,7 @@ export function App() {
     let stopped = false;
     if (READ_ONLY) editor.updateInstanceState({ isReadonly: true });
     alignWhileDragging(editor);
-    const stops = [settleZoomVariable(editor), keepCardsInSync(editor), keepGroupsSelected(editor), startThreadDrag(editor, () => void loadBoard().then((loaded) => mirror(editor, loaded))), listen(editor), releaseActiveCard(), wheelAlwaysMovesBoard(editor), stripTldrawTitles(editor), ...(READ_ONLY ? [] : [takeContent(editor)])];
+    const stops = [settleZoomVariable(editor), keepCardsInSync(editor), keepGroupsSelected(editor), startThreadDrag(editor, () => void loadBoard().then((loaded) => mirror(editor, loaded))), listen(editor), releaseActiveCard(), wheelAlwaysMovesBoard(editor), trackPointer(editor), stripTldrawTitles(editor), ...(READ_ONLY ? [] : [takeContent(editor)])];
     void loadBoard().then((loaded) => {
       if (stopped) return;
       mirror(editor, loaded);
@@ -488,7 +548,7 @@ export function App() {
   return (
     <div className={SHOT_PAGE ? "app shot" : "app"}>
       <div className="canvas">
-        <Tldraw hideUi shapeUtils={shapeUtils} overlayUtils={overlayUtils} options={{ snapThreshold: 4 }} onMount={setEditor} components={SHOT_PAGE ? {} : { InFrontOfTheCanvas: InFront }} />
+        <Tldraw hideUi shapeUtils={shapeUtils} overlayUtils={overlayUtils} options={{ snapThreshold: 4 }} onMount={setEditor} components={SHOT_PAGE ? { Grid: null } : { InFrontOfTheCanvas: InFront, Grid: GridGuides }} />
       </div>
       {editor && !SHOT_PAGE ? (
         <>

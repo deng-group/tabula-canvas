@@ -12,11 +12,65 @@
 import { closestCorners, DndContext, DragOverlay, PointerSensor, useDroppable, useSensor, useSensors, type DragEndEvent, type DragStartEvent } from "@dnd-kit/core";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Check, ChevronRight, KanbanSquare, Copy, Lock, LockOpen, MessageSquare, PanelRight } from "lucide-react";
+import { Check, ChevronRight, KanbanSquare, Copy, Lock, LockOpen, MessageSquare, PanelRight, Settings2 } from "lucide-react";
 import { CommentInput } from "./CommentInput";
 import { useEffect, useRef, useState } from "react";
 import { useValue, type Editor } from "tldraw";
-import { addComment, BASE, board, comments, moveComment, openComment, rankOf, READ_ONLY, replyComment, resolveComment, say, type BoardComment, type CommentStatus, copyPageReference, setViewOnly, viewOnly } from "./model";
+import { addComment, BASE, board, comments, moveComment, openComment, rankOf, READ_ONLY, replyComment, resolveComment, say, type BoardComment, type CommentStatus, copyPageReference, setSmartGesture, setViewOnly, setWarmAll, smartGestures, viewOnly, warmAllPages } from "./model";
+
+/** The panel's settings: a button in its head opening a popover of options for the page in view. */
+function Settings({ page }: { page: string }) {
+  const [open, setOpen] = useState(false);
+  const warm = useValue("warm every card", () => warmAllPages.get().includes(page), [page]);
+  const gestures = useValue(smartGestures);
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: Event) => {
+      if (event instanceof KeyboardEvent && event.key !== "Escape") return;
+      if (event instanceof PointerEvent && root.current?.contains(event.target as Node)) return;
+      setOpen(false);
+    };
+    addEventListener("pointerdown", close, true);
+    addEventListener("keydown", close, true);
+    return () => {
+      removeEventListener("pointerdown", close, true);
+      removeEventListener("keydown", close, true);
+    };
+  }, [open]);
+  return (
+    <div ref={root} className="panel-settings">
+      <button className="icon-button small" aria-label="Settings" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Settings2 size={15} strokeWidth={1.75} />
+      </button>
+      {open ? (
+        <div className="settings-popover pane" role="dialog" aria-label="Settings">
+          <label className="settings-row">
+            <span className="settings-text">
+              <span className="settings-name">Warm up every card on this page</span>
+              <span className="settings-note">Every viewer stays live, on screen or not. A page of many WebGL viewers may pass the browser's limit of about 16.</span>
+            </span>
+            <input type="checkbox" role="switch" className="switch" aria-label="Warm up every card on this page" checked={warm} onChange={(event) => setWarmAll(page, event.currentTarget.checked)} />
+          </label>
+          <label className="settings-row">
+            <span className="settings-text">
+              <span className="settings-name">Smart cards keep the wheel and pinch</span>
+              <span className="settings-note">Over a viewer's drawing the wheel zooms the structure. Off: it moves the board, unless the card is clicked into.</span>
+            </span>
+            <input type="checkbox" role="switch" className="switch" aria-label="Smart cards keep the wheel and pinch" checked={gestures.wheel} onChange={(event) => setSmartGesture("wheel", event.currentTarget.checked)} />
+          </label>
+          <label className="settings-row">
+            <span className="settings-text">
+              <span className="settings-name">Smart cards keep the right-button drag</span>
+              <span className="settings-note">Over a viewer's drawing a right-button drag pans the structure. Off: it pans the board.</span>
+            </span>
+            <input type="checkbox" role="switch" className="switch" aria-label="Smart cards keep the right-button drag" checked={gestures.right} onChange={(event) => setSmartGesture("right", event.currentTarget.checked)} />
+          </label>
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 const OPEN_KEY = "tabula.panel";
 const WIDTH_KEY = "tabula.panel.width";
@@ -295,6 +349,7 @@ export function Panel({ editor }: { editor: Editor }) {
               Board
             </button>
           </nav>
+          <Settings page={page} />
         </header>
         <div className="panel-body">{tab === "comments" ? <CommentsTab editor={editor} /> : <BoardTab editor={editor} onOpen={() => setTab("comments")} />}</div>
       </aside>

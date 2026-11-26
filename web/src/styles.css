@@ -525,3 +525,29 @@ ol.references .csl-bib-body, ol.references .csl-entry { display: inline; }
 [data-look="paper"] .card-body { border-top: 0; }
 [data-look="paper"] .card.collapsed .card-title { border-radius: 0; }
 .card-figure { flex: none; font-weight: 600; }
+
+/* The board's columns while a card is dragged or resized on a grid board. */
+.grid-guides { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.grid-guides rect { fill: rgb(10 132 255 / 0.05); }
+/* A card whose content needs more room than the cells below it allow scrolls inside its cells. */
+.card.cut-off .card-body { overflow: auto; }
+
+/* The right panel's settings button and its popover. */
+.panel-settings { position: relative; margin-left: auto; }
+.settings-popover { position: absolute; right: 0; top: calc(100% + 6px); z-index: 10; width: 280px; padding: 12px; border-radius: var(--radius-xl); background: var(--paper); box-shadow: var(--pane-shadow), 0 18px 48px -18px rgb(22 22 26 / 0.35); }
+.settings-row { display: flex; align-items: flex-start; gap: 12px; cursor: pointer; }
+.settings-row + .settings-row { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line-soft); }
+.settings-text { display: flex; flex-direction: column; gap: 4px; flex: 1; }
+.settings-name { font-size: 13px; font-weight: 600; color: var(--ink); }
+.settings-note { font-size: 12px; line-height: 1.4; color: var(--ink-muted); }
+.switch { appearance: none; flex: none; width: 32px; height: 18px; margin: 1px 0 0; border-radius: 9999px; background: var(--line-soft); position: relative; cursor: pointer; transition: background-color var(--dur-fast) var(--ease); }
+.switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 9999px; background: var(--paper); box-shadow: 0 1px 2px rgb(0 0 0 / 0.25); transition: transform var(--dur-fast) var(--ease); }
+.switch:checked { background: var(--ink); }
+.switch:checked::after { transform: translateX(14px); }
+
+/* A code card: the text highlighted in a monospace face under a caption naming its file. */
+.code-block { margin: 0; border: 1px solid var(--line-soft); border-radius: var(--radius-card); background: #f6f8fa; overflow: hidden; }
+.code-caption { padding: 6px 12px; border-bottom: 1px solid var(--line-soft); font-family: var(--mono); font-size: 11px; color: var(--ink-muted); }
+.code-block pre { margin: 0; padding: 10px 12px; overflow-x: auto; }
+.code-block code.hljs { padding: 0; background: transparent; font-family: var(--mono); font-size: 12px; line-height: 1.5; white-space: pre; }
+.code-card .text-edit { font-family: var(--mono); font-size: 12px; }

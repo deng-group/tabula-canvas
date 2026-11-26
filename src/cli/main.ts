@@ -20,7 +20,7 @@ const HELP = `tabula: a canvas of live cards driven by page variables
   tabula                                       the same as tabula home; tabula --help prints this
   tabula home [dir]                            serve the default workspace (\$TABULA_HOME, else ~/tabula-boards) and open its home page
   tabula init [dir] [--title NAME]             make a workspace: a folder of boards, sorted into projects
-  tabula new --title <title> [--into PROJECT]  a new board in the workspace (its server running)
+  tabula new --title <title> [--into PROJECT]  a new board in the workspace (its server running), on the page grid
   tabula new <dir> --title <title>             a new board in a folder of your choosing
   tabula serve [dir] [--port N] [--open]       start the server of the workspace (or the lone board) holding dir
   tabula open [dir] [--read-only]              open a board, or the workspace's home page, on your device through VS Code;
@@ -57,6 +57,10 @@ const HELP = `tabula: a canvas of live cards driven by page variables
                                                a text block in Markdown: lists, headings, tables, code, $math$,
                                                citations in any form ([@doi:..], bare DOIs, arXiv:, pmid:, [@pb:..])
   tabula text set <id> --text <markdown> [--page P]
+  tabula code add <id> --file <path> | --text <code> [--lang L] [placing] [--w W] [--title T] [--page P]
+                                               a code block: the file (followed: it changes when the file does) or the
+                                               text, highlighted; the language comes from the file's extension or --lang
+  tabula code set <id> [any code add option] [--page P]
   tabula embed add <id> --url <address> | --file <path> [placing] [--w W] [--h H] [--title T] [--page P]
                                                a PDF, a YouTube video or any page in a frame, with no script
   tabula embed set <id> [any embed add option] [--page P]
@@ -76,6 +80,12 @@ const HELP = `tabula: a canvas of live cards driven by page variables
   tabula outline                               one line per card: id, kind, box, stack, step, link, state
   tabula trace [--json]                        each script card's script and inputs with their sha256, and the inputs
                                                changed since it ran (a script lists its inputs as "inputs": [paths])
+  tabula space --at <card> --right N | --down N   make room: move every card and section right of the card whose rows meet
+                                               its rows N columns right, or below it whose columns meet its columns N rows
+                                               down; --at col:N (a column line) or row:N (a row line) moves everything past
+                                               the line; a moved section takes its cards; nothing else moves
+  tabula migrate-grid                          put the board on the grid: every card snapped, a card that would land on
+                                               another left where it is and reported; nothing else changes
   tabula check [--json]                        overlaps, cut-off content, pages past the screen, broken links, failed or stale cards, missing files and
                                                unresolved citations, each with its fix; exit 1 if any
   tabula shot [--page P] [--card C]            a PNG of the page or one card, as the browser shows it
@@ -94,6 +104,13 @@ const HELP = `tabula: a canvas of live cards driven by page variables
   tabula thread set <id> --title T | thread rm <id> | thread move <id> --after THREAD | --first
   tabula search "<words>"                      cards of every board of the workspace by their words
   tabula refs [--format bibtex|ris]            every citation on the board, as BibTeX or RIS
+
+  Grid: every board has "grid" in board.json (migrate-grid puts an older one on it): 12 columns of 96, gutters 24, margins 12 (1440 wide) and an 8-unit row.
+  An agent's box (card add/set, apply) snaps to it, its width to a standard span (3, 4, 6, 8 or 12 columns: 336, 456,
+  696, 936, 1416), and is refused if it would overlap a card; the refusal names the nearest free cell and the
+  tabula space command that makes room. The user's drags snap and may overlap; such cards are marked user-placed and
+  check lists their overlaps without counting them. A card that grows pushes only the cards of its own section or
+  stack; with no room below, it stays and check reports it cut off with the space command that frees it.
 
   A link (--link, on any card) is https://..., <page>, <page>/<card>, <board token>, <board token>/<page> or
   <board token>/<page>/<card>; the card shows a link icon beside its title that goes there.
@@ -168,6 +185,10 @@ const OPTIONS = {
   format: { type: "string" },
   card: { type: "string" },
   json: { type: "boolean" },
+  at: { type: "string" },
+  lang: { type: "string" },
+  right: { type: "string" },
+  down: { type: "string" },
 } as const;
 
 type Values = ReturnType<typeof parse>["values"];
@@ -348,6 +369,45 @@ function cardFields(values: Values): Record<string, unknown> {
     fields.script = readFileSync(values.script, "utf8");
   }
   return fields;
+}
+
+/** The highlighting language of a file, by its extension; plaintext when unknown. */
+const LANGUAGES: Record<string, string> = {
+  py: "python",
+  ts: "typescript",
+  tsx: "typescript",
+  js: "javascript",
+  mjs: "javascript",
+  sh: "bash",
+  bash: "bash",
+  pbs: "bash",
+  json: "json",
+  toml: "ini",
+  ini: "ini",
+  yaml: "yaml",
+  yml: "yaml",
+  md: "markdown",
+  c: "c",
+  h: "c",
+  cpp: "cpp",
+  cc: "cpp",
+  hpp: "cpp",
+  f90: "fortran",
+  f: "fortran",
+  jl: "julia",
+  r: "r",
+  sql: "sql",
+  html: "xml",
+  xml: "xml",
+  css: "css",
+  rs: "rust",
+  go: "go",
+  tex: "latex",
+};
+
+function languageOf(path: string): string {
+  const extension = basename(path).split(".").pop()?.toLowerCase() ?? "";
+  return LANGUAGES[extension] ?? "plaintext";
 }
 
 function print(value: unknown): void {
@@ -623,6 +683,24 @@ async function main(argv: string[]): Promise<void> {
     if (sub === "add") return print(await call(board, "POST", `/api/pages/${page}/cards`, { id, h: 40, ...fields }));
     if (sub === "set") return print(await call(board, "PATCH", `/api/pages/${page}/cards/${id}`, { ...fields, from: "cli" }));
   }
+  if (verb === "code") {
+    const id = need(rest[0], "the code block id", `tabula code ${sub ?? "add"} <id> --file <path> | --text <code> [--lang L]`);
+    const page = await pageOf(board, values);
+    const fields: Record<string, unknown> = cardFields({ ...values, text: undefined, script: undefined, file: undefined });
+    if (values.file !== undefined) {
+      if (!existsSync(values.file)) throw new Refused(`no file ${values.file}`, "--file <path to an existing file>");
+      fields.source = resolve(values.file);
+      fields.text = "";
+      fields.code = values.lang ?? languageOf(values.file);
+    } else if (values.text !== undefined) {
+      fields.text = values.text;
+      fields.code = values.lang ?? "plaintext";
+    } else if (sub === "add") throw new Refused("a code block shows --file <path> or --text <code>", `tabula code add ${id} --file script.py`);
+    else if (values.lang !== undefined) fields.code = values.lang;
+    if (sub === "add") return print(await call(board, "POST", `/api/pages/${page}/cards`, { id, h: 40, ...fields }));
+    if (sub === "set") return print(await call(board, "PATCH", `/api/pages/${page}/cards/${id}`, { ...fields, from: "cli" }));
+    throw new Refused(`code takes add or set, not ${sub}`, `tabula code add ${id} --file script.py`);
+  }
   if (verb === "embed" || verb === "button" || verb === "section" || verb === "paper") {
     const id = need(rest[0], `the ${verb} id`, `tabula ${verb} ${sub ?? "add"} <id> ...`);
     const page = await pageOf(board, values);
@@ -720,11 +798,23 @@ async function main(argv: string[]): Promise<void> {
   if (verb === "check") {
     const problems = (await call(board, "GET", "/api/check")) as { kind: string; page: string; card: string; message: string; fix: string }[];
     if (values.json) return print(problems);
-    if (!problems.length) process.stdout.write("no problems\n");
-    for (const problem of problems) process.stdout.write(`${problem.kind.padEnd(12)} ${problem.page}/${problem.card}: ${problem.message}\n             fix: ${problem.fix}\n`);
-    process.exitCode = problems.length ? 1 : 0;
+    const defects = problems.filter((p) => p.kind !== "user-overlap");
+    const userPlaced = problems.filter((p) => p.kind === "user-overlap");
+    if (!defects.length) process.stdout.write("no problems\n");
+    for (const problem of defects) process.stdout.write(`${problem.kind.padEnd(15)} ${problem.page}${problem.card ? `/${problem.card}` : ""}: ${problem.message}\n                fix: ${problem.fix}\n`);
+    if (userPlaced.length) process.stdout.write(`placed by the user, not defects; leave them:\n${userPlaced.map((p) => `  ${p.page}/${p.card}: ${p.message}\n`).join("")}`);
+    process.exitCode = defects.length ? 1 : 0;
     return;
   }
+  if (verb === "space") {
+    const page = await pageOf(board, values);
+    const usage = "tabula space --at <card> | --at col:N | --at row:N  --right N | --down N [--page P]";
+    const at = need(values.at, "--at", usage);
+    const right = numberOf(values.right, "right");
+    const down = numberOf(values.down, "down");
+    return print(await call(board, "POST", `/api/pages/${page}/space`, { at, ...(right !== undefined ? { right } : {}), ...(down !== undefined ? { down } : {}) }));
+  }
+  if (verb === "migrate-grid") return print(await call(board, "POST", "/api/migrate-grid", {}));
   if (verb === "settle") return print(await call(board, "POST", "/api/settle", values.page ? { page: values.page } : {}));
   if (verb === "shot") {
     const page = await pageOf(board, values);

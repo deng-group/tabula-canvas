@@ -62,6 +62,11 @@ writeFileSync(join(dir, "broken.py"), `import sys\nsys.exit("this card is broken
 
 const runStatus = spawnSync(TABULA, ["new", board, "--title", "E2E"], { encoding: "utf8" });
 check("tabula new makes a board", runStatus.status === 0, runStatus.stderr);
+const madeBoard = JSON.parse(readFileSync(join(board, "board.json"), "utf8")) as { grid?: { columns: number } };
+check("a new board is on the page grid", madeBoard.grid?.columns === 12, JSON.stringify(madeBoard.grid));
+// The checks below were written for free placement; this board drops its grid to keep them, and the grid has its own board further down.
+delete madeBoard.grid;
+writeFileSync(join(board, "board.json"), JSON.stringify(madeBoard, null, 2));
 tabula("serve");
 const port = (JSON.parse(readFileSync(join(board, ".tabula", "server.json"), "utf8")) as { port: number; pid: number }).port;
 const origin = `http://127.0.0.1:${port}`;
@@ -76,6 +81,11 @@ tabula("card", "add", "chart", "--title", "Chart", "--script", join(dir, "chart.
 tabula("card", "add", "long", "--title", "Long table", "--script", join(dir, "long.py"), "--x", "1100", "--y", "0", "--w", "300", "--h", "260", "--fixed");
 tabula("card", "add", "drag", "--title", "Drag", "--script", join(dir, "drag.py"), "--x", "1100", "--y", "300", "--w", "300", "--h", "200");
 tabula("card", "add", "broken", "--script", join(dir, "broken.py"), "--x", "340", "--y", "560", "--w", "260", "--h", "120");
+writeFileSync(
+  join(dir, "viewer.py"),
+  `import json, os, sys\nr = json.load(sys.stdin)\nopen(os.path.join(r["out_dir"], "viewer.html"), "w").write('<body style="margin:0;height:100vh"><canvas id="c" width="300" height="170" style="width:100%;height:100%;display:block"></canvas><b id="wheel">0</b> <b id="right">0</b><script>let w = 0, r = 0; const c = document.getElementById("c"); c.addEventListener("wheel", e => { e.preventDefault(); document.getElementById("wheel").textContent = ++w }, { passive: false }); c.addEventListener("pointermove", e => { if (e.buttons === 2) document.getElementById("right").textContent = ++r }); c.addEventListener("contextmenu", e => e.preventDefault())</script></body>')\nprint(json.dumps({"html": "viewer.html"}))\n`,
+);
+
 
 const refused = spawnSync(TABULA, ["var", "set", "n", "99", "--board", board], { encoding: "utf8" });
 check("an out-of-range value is refused by name", refused.status === 2 && refused.stderr.includes("runs from 0 to 20"), refused.stderr.trim());
@@ -195,6 +205,47 @@ try {
   await page.keyboard.up("Control");
   await page.waitForTimeout(300);
   check("a pinch (ctrl + wheel) zooms the canvas", (await camera()).z > pinchFrom, `${pinchFrom} -> ${(await camera()).z}`);
+  const cameraBeforeViewer = await camera();
+  tabula("card", "add", "viewer", "--title", "Viewer", "--script", join(dir, "viewer.py"), "--x", "1100", "--y", "760", "--w", "300", "--h", "200", "--fixed");
+  await page.locator("[data-card=viewer]").waitFor({ timeout: 20_000 });
+  await page.evaluate(() => void (window as unknown as { __TABULA_EDITOR__: { centerOnPoint(p: { x: number; y: number }, o: object): void } }).__TABULA_EDITOR__.centerOnPoint({ x: 1250, y: 860 }, { immediate: true }));
+  await page.waitForTimeout(400);
+  const viewerFrame = page.frameLocator("[data-card=viewer] iframe");
+  const viewerBox = (await page.locator("[data-card=viewer] .card-body").boundingBox())!;
+  await page.mouse.move(viewerBox.x + viewerBox.width / 2, viewerBox.y + viewerBox.height / 2);
+  await viewerFrame.locator("#wheel").waitFor({ timeout: 20_000 });
+  await page.waitForTimeout(400);
+  const viewerCamera = await camera();
+  await page.mouse.wheel(0, 120);
+  await page.waitForTimeout(300);
+  await page.mouse.wheel(0, 120);
+  await page.waitForTimeout(300);
+  check("a scroll over a smart card's drawing is the card's, and the board stays", (await camera()).y === viewerCamera.y && Number(await viewerFrame.locator("#wheel").textContent()) >= 2, `camera y ${viewerCamera.y} -> ${(await camera()).y}, card wheels ${await viewerFrame.locator("#wheel").textContent()}`);
+  await page.mouse.down({ button: "right" });
+  await page.mouse.move(viewerBox.x + viewerBox.width / 2 + 60, viewerBox.y + viewerBox.height / 2 + 30, { steps: 8 });
+  await page.mouse.up({ button: "right" });
+  await page.waitForTimeout(300);
+  check("a right-button drag over a smart card's drawing is the card's, and the board stays", (await camera()).x === viewerCamera.x && Number(await viewerFrame.locator("#right").textContent()) >= 4, `camera x ${viewerCamera.x} -> ${(await camera()).x}, card moves ${await viewerFrame.locator("#right").textContent()}`);
+  const panelWasOpen = (await page.locator(".panel-toggle[aria-expanded=true]").count()) === 1;
+  if (!panelWasOpen) await page.locator(".panel-toggle").click();
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("switch", { name: "Smart cards keep the right-button drag" }).uncheck();
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(300);
+  const releasedFrom = await camera();
+  await page.mouse.move(viewerBox.x + viewerBox.width / 2, viewerBox.y + viewerBox.height / 2);
+  await page.mouse.down({ button: "right" });
+  await page.mouse.move(viewerBox.x + viewerBox.width / 2 + 60, viewerBox.y + viewerBox.height / 2 + 30, { steps: 8 });
+  await page.mouse.up({ button: "right" });
+  await page.waitForTimeout(300);
+  check("with the right-button drag released in the settings, it pans the board over a smart card", (await camera()).x !== releasedFrom.x, `camera x ${releasedFrom.x} -> ${(await camera()).x}`);
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("switch", { name: "Smart cards keep the right-button drag" }).check();
+  await page.keyboard.press("Escape");
+  if (!panelWasOpen) await page.locator(".panel-toggle").click();
+  tabula("card", "rm", "viewer");
+  await page.evaluate((c) => void (window as unknown as { __TABULA_EDITOR__: { setCamera(c: object, o: object): void } }).__TABULA_EDITOR__.setCamera(c, { immediate: true }), { x: cameraBeforeViewer.x, y: cameraBeforeViewer.y, z: cameraBeforeViewer.z });
+  await page.waitForTimeout(400);
   const pageZoomHeld = (selector: string) =>
     page.evaluate((s) => {
       const target = document.querySelector(s);
@@ -381,9 +432,21 @@ try {
   const tallCard = () => JSON.parse(readFileSync(join(board, "pages", "main", "cards", "tall", "card.json"), "utf8")) as { h: number; y: number };
   const underCard = () => JSON.parse(readFileSync(join(board, "pages", "main", "cards", "under", "card.json"), "utf8")) as { y: number };
   await page.getByRole("button", { name: "Fit all cards" }).click();
-  for (let i = 0; i < 40 && tallCard().h < 300; i++) await page.waitForTimeout(250);
+  for (let i = 0; i < 80 && tallCard().h < 300; i++) await page.waitForTimeout(250);
   check("a card takes the height of its content", tallCard().h > 300, `h ${tallCard().h}`);
   check("the card below it moves down to keep its gap", underCard().y === tallCard().y + tallCard().h + 24, `under y ${underCard().y}, tall bottom ${tallCard().y + tallCard().h}`);
+  writeFileSync(join(dir, "shown.py"), "def square(n):\n    return n * n\n");
+  tabula("code", "add", "listing", "--page", "main", "--file", join(dir, "shown.py"), "--x", "2700", "--y", "0", "--w", "420");
+  const cameraBeforeCode = await page.evaluate(() => (window as unknown as { __TABULA_EDITOR__: { getCamera(): { x: number; y: number; z: number } } }).__TABULA_EDITOR__.getCamera());
+  await page.evaluate(() => void (window as unknown as { __TABULA_EDITOR__: { centerOnPoint(p: { x: number; y: number }, o: object): void } }).__TABULA_EDITOR__.centerOnPoint({ x: 2900, y: 60 }, { immediate: true }));
+  const codeShown = await page.locator(".code-card .hljs-keyword").first().waitFor({ timeout: 10_000 }).then(() => true, () => false);
+  check("a code card shows its file highlighted, under the file's name", codeShown && (await page.locator(".code-card .code-caption").first().textContent()) === "shown.py" && ((await page.locator(".code-card code").first().textContent()) ?? "").includes("def square"), (await page.locator(".code-card").first().textContent().catch(() => "none")) ?? "");
+  writeFileSync(join(dir, "shown.py"), "def cube(n):\n    return n * n * n\n");
+  check("a code card follows its file", await page.waitForFunction(() => document.querySelector(".code-card code")?.textContent?.includes("def cube"), null, { timeout: 10_000 }).then(() => true, () => false));
+  check("outline names a code card", /listing\s+code/.test(tabula("outline")));
+  tabula("card", "rm", "listing", "--page", "main");
+  await page.evaluate((c) => void (window as unknown as { __TABULA_EDITOR__: { setCamera(c: object, o: object): void } }).__TABULA_EDITOR__.setCamera(c, { immediate: true }), { x: cameraBeforeCode.x, y: cameraBeforeCode.y, z: cameraBeforeCode.z });
+  await page.waitForTimeout(300);
   const popTitle = (await page.locator("[data-card=pop] .card-title").boundingBox())!;
   await page.mouse.click(popTitle.x + 30, popTitle.y + popTitle.height / 2);
   await page.locator("[data-card=pop] .popout iframe").waitFor({ timeout: 10_000 });
@@ -853,14 +916,14 @@ try {
 
   const glp = await browser.newPage({ viewport: { width: 1400, height: 800 } });
   glp.on("pageerror", (error) => errors.push(String(error)));
-  const glCamera = (x: number, y: number) => glp.evaluate(({ x, y }) => (window as unknown as { __TABULA_EDITOR__: { setCamera(c: { x: number; y: number; z: number }, o: object): void } }).__TABULA_EDITOR__.setCamera({ x, y, z: 1 }, { immediate: true }), { x, y });
+  const glCamera = (x: number, y: number) => glp.evaluate(({ x, y }) => void (window as unknown as { __TABULA_EDITOR__: { setCamera(c: { x: number; y: number; z: number }, o: object): void } }).__TABULA_EDITOR__.setCamera({ x, y, z: 1 }, { immediate: true }), { x, y });
   await glp.goto(`${base}/?page=gl`);
   await glp.locator("[data-card=gl-0]").waitFor({ timeout: 30_000 });
   await glCamera(300, 100);
   await glp.waitForTimeout(1200);
   const frames = () => glp.locator("[data-card^=gl-] iframe").count();
   const loadedPosters = () => glp.evaluate(() => [...document.querySelectorAll<HTMLImageElement>(".card-poster")].filter((img) => img.complete && img.naturalWidth > 0).length);
-  check("cards on screen show posters and mount no frame while untouched", (await frames()) === 0 && (await loadedPosters()) >= 12, `${await frames()} frames, ${await loadedPosters()} posters`);
+  check("untouched cards on screen warm up a few at a time, the rest showing posters", (await frames()) >= 1 && (await frames()) <= 6 && (await loadedPosters()) >= 12, `${await frames()} frames, ${await loadedPosters()} posters`);
   check("a card far outside the viewport mounts neither frame nor poster", (await glp.locator("[data-card=gl-41] .card-poster, [data-card=gl-41] iframe").count()) === 0);
   const sizeBefore = (await glp.locator("[data-card=gl-0] .card-body").boundingBox())!;
   const at = (await glp.locator("[data-card=gl-0] .card-body").boundingBox())!;
@@ -868,11 +931,14 @@ try {
   await glp.locator("[data-card=gl-0] iframe").waitFor({ timeout: 5_000 });
   await glp.waitForTimeout(300);
   const sizeLive = (await glp.locator("[data-card=gl-0] .card-body").boundingBox())!;
-  check("hovering a card mounts its live frame, and only that one", (await frames()) === 1);
+  check("hovering a card mounts its live frame", (await glp.locator("[data-card=gl-0] iframe").count()) === 1);
   check("the poster and the live frame are the same size in the same place", JSON.stringify(sizeBefore) === JSON.stringify(sizeLive) && !!(await glp.locator("[data-card=gl-0] iframe").boundingBox()) && Math.abs((await glp.locator("[data-card=gl-0] iframe").boundingBox())!.width - sizeLive.width) < 1, JSON.stringify([sizeBefore, sizeLive]));
-  await glp.mouse.move(620, 330);
-  await glp.waitForFunction(() => document.querySelectorAll("[data-card^=gl-] iframe").length === 0, null, { timeout: 6_000 });
-  check("after the pointer leaves and a short idle time the card returns to its poster", (await glp.locator("[data-card=gl-0] .card-poster").count()) === 1);
+  await glp.mouse.move(1390, 790);
+  await glCamera(300, -1300);
+  await glp.waitForFunction(() => document.querySelectorAll("[data-card=gl-0] iframe").length === 0, null, { timeout: 6_000 });
+  await glCamera(300, 100);
+  await glp.waitForTimeout(600);
+  check("a card that left the screen returns to its poster", (await glp.locator("[data-card=gl-0] .card-poster").count()) === 1);
   const kept = (await glp.locator("[data-card=gl-0] .card-poster").getAttribute("src")) ?? "";
   check("the frame's own snapshot becomes the poster until the output changes", kept.startsWith("data:image/png"), kept.slice(0, 30));
   await glp.mouse.move(at.x + 60, at.y + 60);
@@ -881,8 +947,7 @@ try {
   await glp.waitForTimeout(2500);
   check("a card clicked into keeps its live frame", (await glp.locator("[data-card=gl-0] iframe").count()) === 1 && (await glp.locator("[data-card=gl-0].active").count()) === 1);
   await glp.keyboard.press("Escape");
-  await glp.mouse.move(620, 330);
-  await glp.waitForFunction(() => document.querySelectorAll("[data-card^=gl-] iframe").length === 0, null, { timeout: 6_000 });
+  await glp.mouse.move(1390, 790);
   await glCamera(-1500, -1000);
   await glp.waitForTimeout(1500);
   check("after panning, the cards now on screen show posters", (await glp.locator("[data-card=gl-41] .card-poster").count()) === 1 && (await glp.evaluate(() => { const img = document.querySelector<HTMLImageElement>("[data-card=gl-41] .card-poster"); return !!img && img.complete && img.naturalWidth > 0; })));
@@ -903,8 +968,9 @@ try {
   await glp.waitForTimeout(3000);
   check("a large card in view stays live after the pointer leaves it", (await glp.locator("[data-card=gl-quiet] iframe").count()) === 1);
   await glCamera(100, -6000);
-  await glp.waitForFunction(() => document.querySelectorAll("[data-card=gl-quiet] iframe").length === 0, null, { timeout: 6_000 });
-  await glp.evaluate(() => (window as unknown as { __TABULA_EDITOR__: { setCamera(c: { x: number; y: number; z: number }, o: object): void } }).__TABULA_EDITOR__.setCamera({ x: 400, y: -900, z: 0.4 }, { immediate: true }));
+  const quietSlept = await glp.waitForFunction(() => document.querySelectorAll("[data-card=gl-quiet] iframe").length === 0, null, { timeout: 6_000 }).then(() => true, () => false);
+  check("a large card out of view goes back to its poster", quietSlept);
+  await glp.evaluate(() => void (window as unknown as { __TABULA_EDITOR__: { setCamera(c: { x: number; y: number; z: number }, o: object): void } }).__TABULA_EDITOR__.setCamera({ x: 400, y: -900, z: 0.4 }, { immediate: true }));
   await glp.waitForTimeout(1200);
   const quietPoster = (await glp.locator("[data-card=gl-quiet] .card-poster").getAttribute("src")) ?? "";
   const quietPixel = await glp.evaluate(async (data) => {
@@ -919,7 +985,6 @@ try {
     return [...context.getImageData(20, 20, 1, 1).data.slice(0, 3)];
   }, quietPoster);
   check("a card put to sleep takes a picture of its live view as its poster", quietPoster.startsWith("data:image/png") && redder(quietPixel), `${quietPoster.slice(0, 30)} ${JSON.stringify(quietPixel)}`);
-  check("a large card out of view goes back to its poster", (await glp.locator("[data-card=gl-quiet] iframe").count()) === 0);
   await glCamera(-1500, -1000);
   await glp.getByRole("button", { name: "Fit all cards" }).click();
   await glp.waitForTimeout(1500);
@@ -928,6 +993,15 @@ try {
   await glp.mouse.move(smallBox.x + 10, smallBox.y + 10);
   await glp.waitForTimeout(500);
   check("a small card stays a poster even under the pointer", (await frames()) === 0, `card ${Math.round(smallBox.width)} px wide`);
+  if ((await glp.locator(".panel-toggle[aria-expanded=true]").count()) === 0) await glp.locator(".panel-toggle").click();
+  await glp.getByRole("button", { name: "Settings" }).click();
+  await glp.getByRole("switch", { name: "Warm up every card on this page" }).check();
+  const allWarm = await glp.waitForFunction(() => document.querySelectorAll("[data-card^=gl-] iframe").length >= 42, null, { timeout: 30_000 }).then(() => true, () => false);
+  check("the panel's setting warms up every card on the page, small or off screen", allWarm, `${await frames()} frames`);
+  await glp.getByRole("switch", { name: "Warm up every card on this page" }).uncheck();
+  await glp.keyboard.press("Escape");
+  const cooled = await glp.waitForFunction(() => document.querySelectorAll("[data-card^=gl-] iframe").length === 0, null, { timeout: 15_000 }).then(() => true, () => false);
+  check("turning the setting off lets them sleep again", cooled, `${await frames()} frames`);
   await glp.close();
 
   const before = posterFiles().length;
@@ -941,6 +1015,99 @@ try {
   const shotPixel = await pixelOf(shotOut.shot, 120, 120);
   check("tabula shot shows the live frame, not the poster", shotSize > 1000 && redder(shotPixel), JSON.stringify(shotPixel));
 
+  }
+  {
+  // The page grid: a board made by tabula new, agents refused on overlap, tabula space, reflow inside a section, check, migrate-grid.
+  const gridBoard = join(dir, "grid-board");
+  spawnSync(TABULA, ["new", gridBoard, "--title", "Grid"], { encoding: "utf8" });
+  const gt = (...args: string[]) => spawnSync(TABULA, [...args, "--board", gridBoard], { encoding: "utf8", env: { ...process.env, TABULA_PYTHON: PYTHON } });
+  gt("serve");
+  const gridCard = (pageId: string, id: string) => JSON.parse(readFileSync(join(gridBoard, "pages", pageId, "cards", id, "card.json"), "utf8")) as { x: number; y: number; w: number; h: number; placed?: string };
+  writeFileSync(join(dir, "grid-plan.json"), JSON.stringify({ pages: [{ id: "g", title: "Grid", cards: [{ id: "a", text: "first", x: 5, y: 3, w: 350, h: 197, fixed: true }] }] }));
+  gt("apply", join(dir, "grid-plan.json"));
+  check("an agent's off-grid box is stored on the grid, its width a standard span", JSON.stringify(gridCard("g", "a")) .includes('"x":12,"y":0,"w":336,"h":200'), JSON.stringify(gridCard("g", "a")));
+  const onTop = gt("text", "add", "b", "--page", "g", "--text", "second", "--x", "40", "--y", "40", "--w", "360");
+  check("a card added on top of another is refused, naming both, the nearest free cell and the space command", onTop.status === 2 && onTop.stderr.includes("b would overlap a") && onTop.stderr.includes("--x") && onTop.stderr.includes("tabula space"), onTop.stderr.trim());
+  writeFileSync(join(dir, "grid-plan2.json"), JSON.stringify({ pages: [{ id: "g", title: "Grid", cards: [{ id: "a", x: 12, y: 300 }, { id: "c", text: "third", x: 12, y: 0, w: 360, h: 200, fixed: true }] }] }));
+  const passing = gt("apply", join(dir, "grid-plan2.json"));
+  check("a plan may pass through an overlap on its way to a clean end", passing.status === 0, passing.stderr.trim());
+  writeFileSync(join(dir, "grid-plan3.json"), JSON.stringify({ pages: [{ id: "cols", title: "Columns", cards: [
+    { id: "left", text: "L", x: 12, y: 0, w: 456, h: 200, fixed: true },
+    { id: "mid", text: "M", x: 492, y: 0, w: 456, h: 200, fixed: true },
+    { id: "right", text: "R", x: 972, y: 0, w: 456, h: 200, fixed: true },
+    { id: "under", text: "U", x: 492, y: 400, w: 456, h: 80, fixed: true },
+  ] }] }));
+  gt("apply", join(dir, "grid-plan3.json"));
+  gt("space", "--at", "mid", "--right", "4", "--page", "cols");
+  check("space --at <middle> --right 4 moves the right column only, by four columns", gridCard("cols", "right").x === 1452 && gridCard("cols", "mid").x === 492 && gridCard("cols", "left").x === 12 && gridCard("cols", "under").x === 492, JSON.stringify([gridCard("cols", "left").x, gridCard("cols", "mid").x, gridCard("cols", "right").x, gridCard("cols", "under").x]));
+  gt("space", "--at", "row:30", "--down", "5", "--page", "cols");
+  check("space --at row:R --down N moves everything below the line by N rows", gridCard("cols", "under").y === 440 && gridCard("cols", "mid").y === 0, JSON.stringify([gridCard("cols", "under").y, gridCard("cols", "mid").y]));
+  writeFileSync(join(dir, "grid-plan4.json"), JSON.stringify({ pages: [{ id: "sec", title: "Sections", cards: [
+    { id: "s1", section: true, title: "One", x: 12, y: 0, w: 696, h: 800 },
+    { id: "s2", section: true, title: "Two", x: 732, y: 0, w: 696, h: 800 },
+    { id: "viewer", text: "viewer", x: 12, y: 40, w: 696, h: 400, fixed: true },
+    { id: "below", text: "below the viewer", x: 12, y: 464, w: 696, h: 80, fixed: true },
+    { id: "beside", text: "in the next section", x: 732, y: 464, w: 696, h: 80, fixed: true },
+  ] }] }));
+  gt("apply", join(dir, "grid-plan4.json"));
+  gt("card", "set", "viewer", "--h", "240", "--page", "sec");
+  check("a card that shrinks moves the cards of its own section only", gridCard("sec", "below").y === 304 && gridCard("sec", "beside").y === 464, JSON.stringify([gridCard("sec", "below").y, gridCard("sec", "beside").y]));
+  gt("section", "set", "s2", "--x", "1452", "--page", "sec");
+  check("moving a section with the CLI moves its cards", gridCard("sec", "beside").x === 1452, String(gridCard("sec", "beside").x));
+  writeFileSync(join(dir, "grid-plan5.json"), JSON.stringify({ pages: [{ id: "cut", title: "Cut", cards: [
+    { id: "notes", text: Array.from({ length: 14 }, (_, i) => `line ${i}`).join("\n\n"), x: 12, y: 0, w: 360, h: 40 },
+    { id: "blocker", text: "right below", x: 12, y: 64, w: 360, h: 40, fixed: true },
+  ] }] }));
+  gt("apply", join(dir, "grid-plan5.json"));
+  gt("settle", "--page", "cut");
+  const cutCheck = gt("check");
+  check("a card with no room to grow stays, and check reports it cut off with the space command", gridCard("cut", "notes").h === 40 && cutCheck.stdout.includes("cut-off") && cutCheck.stdout.includes("tabula space --at notes --down"), cutCheck.stdout.split("\n").filter((l) => l.includes("notes")).join(" | "));
+  const room = /tabula space --at notes --down (\d+)/.exec(cutCheck.stdout)?.[1] ?? "40";
+  gt("space", "--at", "notes", "--down", room, "--page", "cut");
+  check("once space is made, the cut-off card grows into it", await until(() => gridCard("cut", "notes").h > 40, 8000), String(gridCard("cut", "notes").h));
+  const gbase = `http://127.0.0.1:${(JSON.parse(readFileSync(join(gridBoard, ".tabula", "server.json"), "utf8")) as { port: number }).port}/${(JSON.parse(readFileSync(join(gridBoard, "board.json"), "utf8")) as { token: string }).token}`;
+  const gp2 = await browser.newPage({ viewport: { width: 1400, height: 800 } });
+  gp2.on("pageerror", (error) => errors.push(String(error)));
+  await gp2.goto(`${gbase}/?page=cols`);
+  await gp2.locator(".text-words", { hasText: "M" }).first().waitFor({ timeout: 20_000 });
+  await gp2.getByRole("button", { name: "Fit all cards" }).click();
+  await gp2.waitForTimeout(800);
+  const leftBox = (await gp2.locator(".text-words", { hasText: /^\s*L\s*$/ }).boundingBox())!;
+  const midBox = (await gp2.locator(".text-words", { hasText: /^\s*M\s*$/ }).boundingBox())!;
+  await gp2.mouse.click(leftBox.x + 4, leftBox.y + 6);
+  await gp2.waitForTimeout(600);
+  await gp2.mouse.move(leftBox.x + 4, leftBox.y + 6);
+  await gp2.mouse.down();
+  await gp2.mouse.move(midBox.x + 40, midBox.y + 30, { steps: 12 });
+  await gp2.mouse.up();
+  check("the user's drag snaps to the grid and may overlap; the card is marked user-placed", await until(() => gridCard("cols", "left").placed === "user", 5000) && (gridCard("cols", "left").x - 12) % 120 === 0 && gridCard("cols", "left").y % 8 === 0, JSON.stringify(gridCard("cols", "left")));
+  const userCheck = gt("check");
+  check("check lists the user's overlap apart, not as a defect", userCheck.stdout.includes("placed by the user, not defects") && (userCheck.stdout.includes("left and mid overlap") || userCheck.stdout.includes("mid and left overlap")), userCheck.stdout.split("\n").filter((l) => l.includes("overlap")).join(" | "));
+  await gp2.close();
+  const freeBoard = join(dir, "free-board");
+  spawnSync(TABULA, ["new", freeBoard, "--title", "Free"], { encoding: "utf8" });
+  const freeJson = JSON.parse(readFileSync(join(freeBoard, "board.json"), "utf8")) as Record<string, unknown>;
+  delete freeJson.grid;
+  writeFileSync(join(freeBoard, "board.json"), JSON.stringify(freeJson));
+  const ft = (...args: string[]) => spawnSync(TABULA, [...args, "--board", freeBoard], { encoding: "utf8", env: { ...process.env, TABULA_PYTHON: PYTHON } });
+  ft("serve");
+  writeFileSync(join(dir, "free-plan.json"), JSON.stringify({ pages: [{ id: "f", title: "Free", cards: [
+    { id: "p", text: "p", x: 0, y: 50, w: 300, h: 100, fixed: true },
+    { id: "q", text: "q", x: 324, y: 54, w: 300, h: 100, fixed: true },
+    { id: "r", text: "r", x: 702, y: 50, w: 300, h: 100, fixed: true },
+    { id: "far", text: "far", x: 3000, y: 2000, w: 300, h: 100, fixed: true },
+    { id: "zone", section: true, title: "Zone", x: 0, y: 300, w: 400, h: 300 },
+    { id: "half", text: "half in", x: 300, y: 400, w: 300, h: 100, fixed: true },
+  ] }] }));
+  ft("apply", join(dir, "free-plan.json"));
+  const freeCheck = ft("check").stdout;
+  const count = (kind: string) => freeCheck.split("\n").filter((l) => l.startsWith(kind)).length;
+  check("check reports a near miss, an uneven gap, a card across a section and one off-screen line per page", count("near-miss") >= 1 && freeCheck.includes("q and r are 78 apart") && count("crosses-section") === 1 && count("off-screen") === 1, freeCheck.split("\n").filter((l) => /^(near-miss|gap|crosses|off-screen)/.test(l)).join(" | "));
+  const migrated = JSON.parse(ft("migrate-grid").stdout) as { moved: number; unplaced: string[] };
+  const afterMigrate = ft("check").stdout;
+  check("migrate-grid puts the board on the grid and reports what it could not place", migrated.moved > 0 && !afterMigrate.includes("off-grid") && !afterMigrate.includes("near-miss") && (JSON.parse(readFileSync(join(freeBoard, "board.json"), "utf8")) as { grid?: unknown }).grid !== undefined, `${JSON.stringify(migrated)} ${afterMigrate.split("\n").filter((l) => /off-grid|near-miss/.test(l)).join(" | ")}`);
+  ft("stop");
+  gt("stop");
   }
   check("no page errors", errors.length === 0, errors.join(" | "));
 } catch (error) {

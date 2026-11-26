@@ -25,6 +25,7 @@ import {
   type PageFile,
   type Variable,
 } from "../core/board.js";
+import { DEFAULT_GRID, type Grid } from "../core/grid.js";
 import { reflowThreads, slotOf, withItemAt, withThreadAt } from "../core/layout.js";
 
 export function writeAtomic(path: string, text: string | Uint8Array): void {
@@ -68,11 +69,11 @@ export class BoardStore {
     for (const pageId of this.board.pages) this.loadPage(pageId);
   }
 
-  static create(root: string, title: string, python?: string): void {
+  static create(root: string, title: string, python?: string, grid: Grid = DEFAULT_GRID): void {
     if (existsSync(join(root, "board.json"))) throw new Refused(`${root} already holds a board`, `tabula serve ${root}`);
     if (!title.trim()) throw new Refused("a board needs a title", 'tabula new <dir> --title "<title>"');
     mkdirSync(join(root, "pages"), { recursive: true });
-    const file: BoardFile = { title: title.trim(), pages: [], token: randomBytes(4).toString("hex"), ...(python ? { python } : {}) };
+    const file: BoardFile = { title: title.trim(), pages: [], token: randomBytes(4).toString("hex"), ...(python ? { python } : {}), grid };
     writeAtomic(join(root, "board.json"), `${JSON.stringify(file, null, 2)}\n`);
   }
 
@@ -101,6 +102,11 @@ export class BoardStore {
   setLook(look: "cards" | "paper" | undefined, figureNumbers: boolean | undefined): void {
     if (look !== undefined) this.board.look = look;
     if (figureNumbers !== undefined) this.board.figureNumbers = figureNumbers;
+    this.writeBoard();
+  }
+
+  setGrid(grid: Grid): void {
+    this.board.grid = grid;
     this.writeBoard();
   }
 
