@@ -86,9 +86,14 @@ const RIGHT_PAN_START = 4;
 /** How long (ms) after the board's last wheel event a wheel gesture still belongs to the board. */
 const WHEEL_LATCH = 250;
 
-/** Whether a point of a frame's page lies over a drawing surface (a canvas), which takes the wheel and the right button itself. */
-function overDrawing(doc: Document, x: number, y: number): boolean {
-  for (const element of doc.elementsFromPoint(x, y)) if (element.tagName === "CANVAS") return true;
+/** Whether a point of a frame's page lies over a drawing surface (a canvas), which takes the wheel and the right button itself; a canvas inside an open shadow root (a cavitas viewer draws there) counts too. */
+function overDrawing(root: Document | ShadowRoot, x: number, y: number, seen: Set<Document | ShadowRoot> = new Set()): boolean {
+  seen.add(root);
+  for (const element of root.elementsFromPoint(x, y)) {
+    if (element.tagName === "CANVAS") return true;
+    const shadow = element.shadowRoot;
+    if (shadow && !seen.has(shadow) && overDrawing(shadow, x, y, seen)) return true;
+  }
   return false;
 }
 

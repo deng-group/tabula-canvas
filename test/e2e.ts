@@ -83,7 +83,7 @@ tabula("card", "add", "drag", "--title", "Drag", "--script", join(dir, "drag.py"
 tabula("card", "add", "broken", "--script", join(dir, "broken.py"), "--x", "340", "--y", "560", "--w", "260", "--h", "120");
 writeFileSync(
   join(dir, "viewer.py"),
-  `import json, os, sys\nr = json.load(sys.stdin)\nopen(os.path.join(r["out_dir"], "viewer.html"), "w").write('<body style="margin:0;height:100vh"><canvas id="c" width="300" height="170" style="width:100%;height:100%;display:block"></canvas><b id="wheel">0</b> <b id="right">0</b><script>let w = 0, r = 0; const c = document.getElementById("c"); c.addEventListener("wheel", e => { e.preventDefault(); document.getElementById("wheel").textContent = ++w }, { passive: false }); c.addEventListener("pointermove", e => { if (e.buttons === 2) document.getElementById("right").textContent = ++r }); c.addEventListener("contextmenu", e => e.preventDefault())</script></body>')\nprint(json.dumps({"html": "viewer.html"}))\n`,
+  `import json, os, sys\nr = json.load(sys.stdin)\nopen(os.path.join(r["out_dir"], "viewer.html"), "w").write('<body style="margin:0;height:100vh"><div id="host" style="width:100%;height:100%"></div><b id="wheel">0</b> <b id="right">0</b><script>let w = 0, r = 0; const c = document.createElement("canvas"); c.width = 300; c.height = 170; c.style.cssText = "width:100%;height:100%;display:block"; document.getElementById("host").attachShadow({ mode: "open" }).append(c); c.addEventListener("wheel", e => { e.preventDefault(); document.getElementById("wheel").textContent = ++w }, { passive: false }); c.addEventListener("pointermove", e => { if (e.buttons === 2) document.getElementById("right").textContent = ++r }); c.addEventListener("contextmenu", e => e.preventDefault())</script></body>')\nprint(json.dumps({"html": "viewer.html"}))\n`,
 );
 
 
@@ -232,7 +232,7 @@ try {
   await page.mouse.move(viewerBox.x + viewerBox.width / 2 + 60, viewerBox.y + viewerBox.height / 2 + 30, { steps: 8 });
   await page.mouse.up({ button: "right" });
   await page.waitForTimeout(300);
-  check("a right-button drag over a smart card's drawing is the card's, and the board stays", (await camera()).x === viewerCamera.x && Number(await viewerFrame.locator("#right").textContent()) >= 4, `camera x ${viewerCamera.x} -> ${(await camera()).x}, card moves ${await viewerFrame.locator("#right").textContent()}`);
+  check("a right-button drag over a smart card's drawing (a canvas in a shadow root, as cavitas draws) is the card's, and the board stays", (await camera()).x === viewerCamera.x && Number(await viewerFrame.locator("#right").textContent()) >= 4, `camera x ${viewerCamera.x} -> ${(await camera()).x}, card moves ${await viewerFrame.locator("#right").textContent()}`);
   const panelWasOpen = (await page.locator(".panel-toggle[aria-expanded=true]").count()) === 1;
   if (!panelWasOpen) await page.locator(".panel-toggle").click();
   await page.getByRole("button", { name: "Settings" }).click();
