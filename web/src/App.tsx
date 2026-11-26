@@ -44,6 +44,7 @@ import { Rail } from "./Rail";
 import { SearchDialog } from "./Search";
 import { fitCards, TextPlacer, Toolbar } from "./Toolbar";
 import { keepGroupsSelected } from "./groups";
+import { SelectedOnlyIndicatorOverlayUtil } from "./indicators";
 import { asServer, unlocked } from "./remote";
 import { startThreadDrag, wholeItemSelected } from "./threads";
 import { THREAD, ThreadShapeUtil, type ThreadShape } from "./ThreadShape";
@@ -79,6 +80,7 @@ function Notice() {
 }
 
 const shapeUtils = [CardShapeUtil, ThreadShapeUtil];
+const overlayUtils = [SelectedOnlyIndicatorOverlayUtil];
 
 /** tldraw's unlicensed watermark button carries a native title tooltip; the board has no native tooltips, so strip it. */
 function stripTldrawTitles(editor: Editor): () => void {
@@ -476,7 +478,7 @@ export function App() {
   return (
     <div className={SHOT_PAGE ? "app shot" : "app"}>
       <div className="canvas">
-        <Tldraw hideUi shapeUtils={shapeUtils} options={{ snapThreshold: 4 }} onMount={setEditor} components={SHOT_PAGE ? {} : { InFrontOfTheCanvas: InFront }} />
+        <Tldraw hideUi shapeUtils={shapeUtils} overlayUtils={overlayUtils} options={{ snapThreshold: 4 }} onMount={setEditor} components={SHOT_PAGE ? {} : { InFrontOfTheCanvas: InFront }} />
       </div>
       {editor && !SHOT_PAGE ? (
         <>

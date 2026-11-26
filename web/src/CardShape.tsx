@@ -213,6 +213,17 @@ const SCREEN_SHARE_KEPT_LIVE = 0.1;
 const SNAPSHOT_DENSITY_MAX = 2;
 const LAST_VIEW_EVERY = 1000;
 
+/** Whether the board is moving under the pointer: a card dragged, resized or rotated, or the camera panning or zooming. Frames are not mounted, put to sleep or copied then, since each of those holds the main thread the drag needs. */
+function boardMoving(editor: Editor): boolean {
+  return editor.getCameraState() === "moving" || editor.isInAny("select.translating", "select.resizing", "select.rotating", "select.dragging_handle");
+}
+
+/** Run when the board is still and the browser has a spare moment. */
+function whenIdle(run: () => void): void {
+  if ("requestIdleCallback" in window) requestIdleCallback(run, { timeout: 500 });
+  else setTimeout(run, 0);
+}
+
 /** Frames whose height has been measured in this page, by card and address, so an untouched card is mounted for that once only. */
 const measured = new Set<string>();
 /** The picture a frame answered to {board: "snapshot"} just before it unmounted, shown until the card's output changes. */
@@ -325,7 +336,10 @@ function PosterFrame({ src, card, onHeight }: { src: string; card: Card; onHeigh
   useEffect(() => {
     if (!mounted) return;
     const timer = setInterval(() => {
-      lastView.current = captureFrame(liveFrame(), posterShown()) ?? lastView.current;
+      if (boardMoving(editor)) return;
+      whenIdle(() => {
+        if (!boardMoving(editor)) lastView.current = captureFrame(liveFrame(), posterShown()) ?? lastView.current;
+      });
     }, LAST_VIEW_EVERY);
     return () => clearInterval(timer);
   }, [mounted]);
@@ -343,6 +357,7 @@ function PosterFrame({ src, card, onHeight }: { src: string; card: Card; onHeigh
     [card.page, card.id],
   );
   const small = useValue("small on screen", () => card.w * editor.getZoomLevel() < SMALL_ON_SCREEN, [card.w]);
+  const moving = useValue("board moving", () => boardMoving(editor), [editor]);
   const prominent = useValue(
     "large and in view",
     () => {
@@ -374,6 +389,7 @@ function PosterFrame({ src, card, onHeight }: { src: string; card: Card; onHeigh
   const forcedLive = SHOT || SETTLE;
   const wanted = SETTLE || (near && (forcedLive || broken || unmeasured || (!small && interacting)));
   useEffect(() => {
+    if (moving && !SETTLE) return;
     if (wanted) {
       const timer = setTimeout(() => setMounted(true), forcedLive || active || unmeasured || broken ? 0 : HOVER_DELAY);
       return () => clearTimeout(timer);
@@ -396,7 +412,7 @@ function PosterFrame({ src, card, onHeight }: { src: string; card: Card; onHeigh
       leaving ? 0 : touched.current ? IDLE_AFTER_TOUCH : IDLE_AFTER_MEASURE,
     );
     return () => clearTimeout(timer);
-  }, [wanted, mounted, near, small, prominent, active, unmeasured, broken]);
+  }, [wanted, mounted, near, small, prominent, active, unmeasured, broken, moving]);
   const kept = snapshots.get(key);
   const picture = kept?.src === src ? kept.png : `${BASE}/posters/${card.page}/${card.id}.png?v=${encodeURIComponent(src)}-${card.w}x${card.h}`;
   const showPoster = !forcedLive && !broken;
