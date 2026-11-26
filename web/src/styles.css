@@ -535,19 +535,20 @@ ol.references .csl-bib-body, ol.references .csl-entry { display: inline; }
 /* The right panel's settings button and its popover. */
 .panel-settings { margin-left: auto; }
 .settings-popover { position: absolute; left: 12px; right: 12px; top: calc(var(--corner-btn) + 2 * var(--header-pad) + 4px); z-index: 10; box-sizing: border-box; padding: 12px; border-radius: var(--radius-xl); background: var(--paper); box-shadow: var(--pane-shadow), 0 18px 48px -18px rgb(22 22 26 / 0.35); }
-.settings-row { display: flex; align-items: flex-start; gap: 12px; cursor: pointer; }
+.settings-row { display: flex; align-items: center; gap: 12px; cursor: pointer; }
 .settings-row + .settings-row { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line-soft); }
-.settings-text { display: flex; flex-direction: column; gap: 4px; flex: 1; }
-.settings-name { font-size: 13px; font-weight: 600; color: var(--ink); }
-.settings-note { font-size: 12px; line-height: 1.4; color: var(--ink-muted); }
+.settings-name { flex: 1; font-size: 13px; font-weight: 500; color: var(--ink); }
 .switch { appearance: none; flex: none; width: 32px; height: 18px; margin: 1px 0 0; border-radius: 9999px; background: var(--line-soft); position: relative; cursor: pointer; transition: background-color var(--dur-fast) var(--ease); }
 .switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 9999px; background: var(--paper); box-shadow: 0 1px 2px rgb(0 0 0 / 0.25); transition: transform var(--dur-fast) var(--ease); }
 .switch:checked { background: var(--ink); }
 .switch:checked::after { transform: translateX(14px); }
 
 /* A code card: the text highlighted in a monospace face under a caption naming its file. */
-.code-block { margin: 0; border: 1px solid var(--line-soft); border-radius: var(--radius-card); background: #f6f8fa; overflow: hidden; }
+.code-block { box-sizing: border-box; width: 100%; margin: 0; border: 1px solid var(--line-soft); border-radius: var(--radius-card); background: #f6f8fa; overflow: hidden; }
 .code-caption { padding: 6px 12px; border-bottom: 1px solid var(--line-soft); font-family: var(--mono); font-size: 11px; color: var(--ink-muted); }
-.code-block pre { margin: 0; padding: 10px 12px; overflow-x: auto; }
-.code-block code.hljs { padding: 0; background: transparent; font-family: var(--mono); font-size: 12px; line-height: 1.5; white-space: pre; }
+.code-block pre { margin: 0; padding: 10px 12px; overflow-x: auto; pointer-events: all; cursor: text; }
+.code-block pre, .code-block pre * { -webkit-user-select: text; user-select: text; }
+.code-block pre ::selection { background: rgb(10 132 255 / 0.25); }
+.code-caption { cursor: grab; }
+.code-block code.hljs { display: inline; overflow: visible; padding: 0; background: transparent; font-family: var(--mono); font-size: 12px; line-height: 1.5; white-space: pre; }
 .code-card .text-edit { font-family: var(--mono); font-size: 12px; }

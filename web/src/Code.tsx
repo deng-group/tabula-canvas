@@ -25,18 +25,28 @@ import typescript from "highlight.js/lib/languages/typescript";
 import xml from "highlight.js/lib/languages/xml";
 import yaml from "highlight.js/lib/languages/yaml";
 import "highlight.js/styles/github.css";
-import { useLayoutEffect, useMemo } from "react";
+import { useEffect, useMemo } from "react";
 
 const LANGUAGES = { bash, c, cpp, css, fortran, go, ini, javascript, json, julia, latex, markdown, plaintext, python, r, rust, sql, typescript, xml, yaml };
 for (const [name, language] of Object.entries(LANGUAGES)) hljs.registerLanguage(name, language);
 
-export function CodeView({ code, language, caption, onRendered }: { code: string; language: string; caption: string; onRendered: () => void }) {
+/** The code takes the pointer for itself (the caption still moves the card), so a drag selects text and a double-click a word, as in an editor; `onPress` lets the board drop its own selection, so Cmd/Ctrl+C copies the text, not the card. */
+export function CodeView({ code, language, caption, onRendered, onPress }: { code: string; language: string; caption: string; onRendered: () => void; onPress: () => void }) {
   const html = useMemo(() => hljs.highlight(code, { language: hljs.getLanguage(language) ? language : "plaintext", ignoreIllegals: true }).value, [code, language]);
-  useLayoutEffect(onRendered, [html]);
+  useEffect(() => {
+    const frame = requestAnimationFrame(onRendered);
+    return () => cancelAnimationFrame(frame);
+  }, [html]);
   return (
     <figure className="code-block">
       <figcaption className="code-caption">{caption}</figcaption>
-      <pre>
+      <pre
+        onPointerDown={(event) => {
+          if (event.button !== 0) return;
+          event.stopPropagation();
+          onPress();
+        }}
+      >
         <code className="hljs" dangerouslySetInnerHTML={{ __html: html }} />
       </pre>
     </figure>

@@ -46,24 +46,15 @@ function Settings({ page }: { page: string }) {
       {open ? (
         <div className="settings-popover pane" role="dialog" aria-label="Settings">
           <label className="settings-row">
-            <span className="settings-text">
-              <span className="settings-name">Warm up every card on this page</span>
-              <span className="settings-note">On by default: every viewer stays live, on screen or not. Off: cards wake as they come into view or near the pointer, and sleep after. A page of many WebGL viewers may pass the browser's limit of about 16 live ones.</span>
-            </span>
+            <span className="settings-name">Warm up every card on this page</span>
             <input type="checkbox" role="switch" className="switch" aria-label="Warm up every card on this page" checked={warm} onChange={(event) => setWarmAll(page, event.currentTarget.checked)} />
           </label>
           <label className="settings-row">
-            <span className="settings-text">
-              <span className="settings-name">Smart cards keep the wheel and pinch</span>
-              <span className="settings-note">Over a viewer's drawing the wheel zooms the structure. Off: it moves the board, unless the card is clicked into.</span>
-            </span>
+            <span className="settings-name">Smart cards keep the wheel and pinch</span>
             <input type="checkbox" role="switch" className="switch" aria-label="Smart cards keep the wheel and pinch" checked={gestures.wheel} onChange={(event) => setSmartGesture("wheel", event.currentTarget.checked)} />
           </label>
           <label className="settings-row">
-            <span className="settings-text">
-              <span className="settings-name">Smart cards keep the right-button drag</span>
-              <span className="settings-note">Over a viewer's drawing a right-button drag pans the structure. Off: it pans the board.</span>
-            </span>
+            <span className="settings-name">Smart cards keep the right-button drag</span>
             <input type="checkbox" role="switch" className="switch" aria-label="Smart cards keep the right-button drag" checked={gestures.right} onChange={(event) => setSmartGesture("right", event.currentTarget.checked)} />
           </label>
         </div>
@@ -74,7 +65,7 @@ function Settings({ page }: { page: string }) {
 
 const OPEN_KEY = "tabula.panel";
 const WIDTH_KEY = "tabula.panel.width";
-const MIN_W = 280;
+const MIN_W = 360;
 const MAX_W = 560;
 
 function stored(key: string): string | null {
@@ -303,7 +294,7 @@ function BoardTab({ editor, onOpen }: { editor: Editor; onOpen: () => void }) {
 
 export function Panel({ editor }: { editor: Editor }) {
   const [open, setOpen] = useState(() => stored(OPEN_KEY) === "open");
-  const [width, setWidth] = useState(() => Math.min(MAX_W, Math.max(MIN_W, Number(stored(WIDTH_KEY)) || 340)));
+  const [width, setWidth] = useState(() => Math.min(MAX_W, Math.max(MIN_W, Number(stored(WIDTH_KEY)) || 380)));
   const [tab, setTab] = useState<"comments" | "board">("comments");
   const page = useValue("page", () => editor.getCurrentPageId().slice("page:".length), [editor]);
   const locked = useValue(viewOnly);

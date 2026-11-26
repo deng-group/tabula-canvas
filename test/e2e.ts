@@ -448,6 +448,16 @@ try {
   await page.evaluate(() => void (window as unknown as { __TABULA_EDITOR__: { centerOnPoint(p: { x: number; y: number }, o: object): void } }).__TABULA_EDITOR__.centerOnPoint({ x: 2900, y: 60 }, { immediate: true }));
   const codeShown = await page.locator(".code-card .hljs-keyword").first().waitFor({ timeout: 10_000 }).then(() => true, () => false);
   check("a code card shows its file highlighted, under the file's name", codeShown && (await page.locator(".code-card .code-caption").first().textContent()) === "shown.py" && ((await page.locator(".code-card code").first().textContent()) ?? "").includes("def square"), (await page.locator(".code-card").first().textContent().catch(() => "none")) ?? "");
+  const codeGrew = await until(() => (JSON.parse(readFileSync(join(board, "pages", "main", "cards", "listing", "card.json"), "utf8")) as { h: number }).h > 60, 8000);
+  check("a code card takes the height of its code", codeGrew, String((JSON.parse(readFileSync(join(board, "pages", "main", "cards", "listing", "card.json"), "utf8")) as { h: number }).h));
+  await page.waitForTimeout(400);
+  const codeBox = (await page.locator(".code-card pre").first().boundingBox())!;
+  await page.mouse.move(codeBox.x + 14, codeBox.y + 14);
+  await page.mouse.down();
+  await page.mouse.move(codeBox.x + codeBox.width - 10, codeBox.y + codeBox.height - 8, { steps: 8 });
+  await page.mouse.up();
+  const selectedCode = await page.evaluate(() => getSelection()?.toString() ?? "");
+  check("a drag over a code card selects its text, and the card stays put", selectedCode.includes("square") && /"x": 2700/.test(readFileSync(join(board, "pages", "main", "cards", "listing", "card.json"), "utf8")), JSON.stringify(selectedCode));
   writeFileSync(join(dir, "shown.py"), "def cube(n):\n    return n * n * n\n");
   check("a code card follows its file", await page.waitForFunction(() => document.querySelector(".code-card code")?.textContent?.includes("def cube"), null, { timeout: 10_000 }).then(() => true, () => false));
   check("outline names a code card", /listing\s+code/.test(tabula("outline")));
@@ -1083,9 +1093,9 @@ try {
   await gp2.waitForTimeout(800);
   const leftBox = (await gp2.locator(".text-words", { hasText: /^\s*L\s*$/ }).boundingBox())!;
   const midBox = (await gp2.locator(".text-words", { hasText: /^\s*M\s*$/ }).boundingBox())!;
-  await gp2.mouse.click(leftBox.x + 4, leftBox.y + 6);
+  await gp2.mouse.click(leftBox.x + leftBox.width / 2, leftBox.y + 6);
   await gp2.waitForTimeout(600);
-  await gp2.mouse.move(leftBox.x + 4, leftBox.y + 6);
+  await gp2.mouse.move(leftBox.x + leftBox.width / 2, leftBox.y + 6);
   await gp2.mouse.down();
   await gp2.mouse.move(midBox.x + 40, midBox.y + 30, { steps: 12 });
   await gp2.mouse.up();

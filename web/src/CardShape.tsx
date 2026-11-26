@@ -832,7 +832,7 @@ function TextView({ shape, card }: { shape: CardShape; card: Card }) {
       ) : (
         <div ref={words} className="text-words">
           {card.code !== undefined ? (
-            <CodeView code={card.text ?? ""} language={card.code} caption={card.title || (card.source ? card.source.split("/").pop()! : card.code)} onRendered={measure} />
+            <CodeView code={card.text ?? ""} language={card.code} caption={card.title || (card.source ? card.source.split("/").pop()! : card.code)} onRendered={measure} onPress={() => editor.selectNone()} />
           ) : card.text ? (
             <MarkdownView text={filled} onFollow={(target) => followLink(editor, target)} onPlace={READ_ONLY ? null : (key) => placePaper(card, key)} onRendered={measure} />
           ) : (
