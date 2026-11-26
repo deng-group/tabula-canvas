@@ -25,7 +25,7 @@ import { ChartView } from "./Chart";
 import { CodeView } from "./Code";
 import { Control } from "./Controls";
 import { MarkdownView, MathText } from "./Markdown";
-import { activeCard, addCard, boardWheel, pointerAt, searching, smartGestures, warmAllPages, BASE, board, cardKey, figureNumber, cardStates, citations, fitCard, openPopouts, PREFIX, preview, READ_ONLY, reportOverflow, saveCard, shapeIdOf, values, type Card, type CardOutput, type Citation, type Preview } from "./model";
+import { activeCard, addCard, boardWheel, pointerAt, searching, smartGestures, warmsAll, BASE, board, cardKey, figureNumber, cardStates, citations, fitCard, openPopouts, PREFIX, preview, READ_ONLY, reportOverflow, saveCard, shapeIdOf, values, type Card, type CardOutput, type Citation, type Preview } from "./model";
 import { enterGroup } from "./groups";
 import { followLink } from "./navigate";
 import { pushUndo } from "./undo";
@@ -508,7 +508,7 @@ function PosterFrame({ src, card, onHeight }: { src: string; card: Card; onHeigh
     [card.page, card.id],
   );
   const [granted, setGranted] = useState(false);
-  const warmAll = useValue("warm every card", () => warmAllPages.get().includes(card.page), [card.page]);
+  const warmAll = useValue("warm every card", () => !SHOT && !SETTLE && warmsAll(card.page), [card.page]);
   const warmable = near && onScreen && !small && !SETTLE && !SHOT;
   useEffect(() => {
     if (!warmable) {

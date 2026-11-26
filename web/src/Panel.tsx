@@ -16,12 +16,12 @@ import { Check, ChevronRight, KanbanSquare, Copy, Lock, LockOpen, MessageSquare,
 import { CommentInput } from "./CommentInput";
 import { useEffect, useRef, useState } from "react";
 import { useValue, type Editor } from "tldraw";
-import { addComment, BASE, board, comments, moveComment, openComment, rankOf, READ_ONLY, replyComment, resolveComment, say, type BoardComment, type CommentStatus, copyPageReference, setSmartGesture, setViewOnly, setWarmAll, smartGestures, viewOnly, warmAllPages } from "./model";
+import { addComment, BASE, board, comments, moveComment, openComment, rankOf, READ_ONLY, replyComment, resolveComment, say, type BoardComment, type CommentStatus, copyPageReference, setSmartGesture, setViewOnly, setWarmAll, smartGestures, viewOnly, warmsAll } from "./model";
 
 /** The panel's settings: a button in its head opening a popover of options for the page in view. */
 function Settings({ page }: { page: string }) {
   const [open, setOpen] = useState(false);
-  const warm = useValue("warm every card", () => warmAllPages.get().includes(page), [page]);
+  const warm = useValue("warm every card", () => warmsAll(page), [page]);
   const gestures = useValue(smartGestures);
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -48,7 +48,7 @@ function Settings({ page }: { page: string }) {
           <label className="settings-row">
             <span className="settings-text">
               <span className="settings-name">Warm up every card on this page</span>
-              <span className="settings-note">Every viewer stays live, on screen or not. A page of many WebGL viewers may pass the browser's limit of about 16.</span>
+              <span className="settings-note">On by default: every viewer stays live, on screen or not. Off: cards wake as they come into view or near the pointer, and sleep after. A page of many WebGL viewers may pass the browser's limit of about 16 live ones.</span>
             </span>
             <input type="checkbox" role="switch" className="switch" aria-label="Warm up every card on this page" checked={warm} onChange={(event) => setWarmAll(page, event.currentTarget.checked)} />
           </label>

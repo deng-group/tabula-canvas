@@ -169,16 +169,26 @@ export const openComment = atom<string | null>("openComment", null);
 export const activeCard = atom<string | null>("activeCard", null);
 /** Where the pointer is on the page, for waking a card's frame as the pointer comes near it. */
 export const pointerAt = atom<{ x: number; y: number } | null>("pointerAt", null);
-/** The pages of this board whose every card is kept warm (its frame live), as the right panel's settings set them; remembered per browser. */
-const WARM_KEY = `tabula.warm-all.${TOKEN ?? "home"}`;
-function storedWarm(): string[] {
+/** Whether every card of a page is kept warm (its frame live), by page id, as the right panel's settings set it; a page not listed is warm, the default. Remembered per browser. */
+const WARM_KEY = `tabula.warm.${TOKEN ?? "home"}`;
+function storedWarm(): Record<string, boolean> {
   try {
-    return JSON.parse(localStorage.getItem(WARM_KEY) ?? "[]") as string[];
+    return JSON.parse(localStorage.getItem(WARM_KEY) ?? "{}") as Record<string, boolean>;
   } catch {
-    return [];
+    return {};
   }
 }
-export const warmAllPages = atom<string[]>("warmAllPages", storedWarm());
+const warmPages = atom<Record<string, boolean>>("warmPages", storedWarm());
+export const warmsAll = (page: string) => warmPages.get()[page] ?? true;
+export function setWarmAll(page: string, on: boolean): void {
+  const next = { ...warmPages.get(), [page]: on };
+  warmPages.set(next);
+  try {
+    localStorage.setItem(WARM_KEY, JSON.stringify(next));
+  } catch {
+    return;
+  }
+}
 
 /** Which gestures a smart card (a drawing in an HTML card: a cavitas viewer, a WebGL plot) keeps for itself instead of passing to the board; remembered per browser. */
 export interface SmartGestures {
@@ -199,16 +209,6 @@ export function setSmartGesture(gesture: keyof SmartGestures, kept: boolean): vo
   smartGestures.set(next);
   try {
     localStorage.setItem(GESTURES_KEY, JSON.stringify(next));
-  } catch {
-    return;
-  }
-}
-export function setWarmAll(page: string, on: boolean): void {
-  const next = warmAllPages.get().filter((p) => p !== page);
-  if (on) next.push(page);
-  warmAllPages.set(next);
-  try {
-    localStorage.setItem(WARM_KEY, JSON.stringify(next));
   } catch {
     return;
   }

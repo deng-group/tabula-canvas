@@ -96,6 +96,12 @@ watcher.stdout.on("data", (chunk: Buffer) => (watched += chunk.toString()));
 
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1400, height: 800 } });
+// Every page warms all its cards by default; the checks below of posters, sleep and measuring turn that off for their pages.
+const coolPages = (token: string, pages: string[]) => {
+  const off: Record<string, boolean> = {};
+  for (const id of pages) off[id] = false;
+  return `localStorage.setItem("tabula.warm.${token}", ${JSON.stringify(JSON.stringify(off))})`;
+};
 const errors: string[] = [];
 page.on("pageerror", (error) => errors.push(String(error)));
 try {
@@ -129,6 +135,7 @@ try {
   check("the chart script did not run again", runsAfter === runsBefore, `${runsBefore - 1} -> ${runsAfter - 1} runs`);
   const live = await page.frameLocator("[data-card=live] iframe").locator("#v").textContent();
   check("a bind card receives the value without a rerun", live === "7", `got ${live}`);
+  check("every HTML card of a page is live by default", (await page.locator("[data-card=live] iframe").count()) === 1 && (await page.locator("[data-card=drag] iframe").count()) === 1);
 
   const title = page.locator("[data-card=table] .card-title");
   const box = (await title.boundingBox())!;
@@ -915,6 +922,7 @@ try {
   check("the poster is a picture of the card's own HTML", bluer(await pixelOf(posterOne, 40, 40)), JSON.stringify(await pixelOf(posterOne, 40, 40)));
 
   const glp = await browser.newPage({ viewport: { width: 1400, height: 800 } });
+  await glp.addInitScript(coolPages(token, ["gl"]));
   glp.on("pageerror", (error) => errors.push(String(error)));
   const glCamera = (x: number, y: number) => glp.evaluate(({ x, y }) => void (window as unknown as { __TABULA_EDITOR__: { setCamera(c: { x: number; y: number; z: number }, o: object): void } }).__TABULA_EDITOR__.setCamera({ x, y, z: 1 }, { immediate: true }), { x, y });
   await glp.goto(`${base}/?page=gl`);
@@ -995,6 +1003,7 @@ try {
   check("a small card stays a poster even under the pointer", (await frames()) === 0, `card ${Math.round(smallBox.width)} px wide`);
   if ((await glp.locator(".panel-toggle[aria-expanded=true]").count()) === 0) await glp.locator(".panel-toggle").click();
   await glp.getByRole("button", { name: "Settings" }).click();
+  check("the setting reads off on a page turned cool", !(await glp.getByRole("switch", { name: "Warm up every card on this page" }).isChecked()));
   await glp.getByRole("switch", { name: "Warm up every card on this page" }).check();
   const allWarm = await glp.waitForFunction(() => document.querySelectorAll("[data-card^=gl-] iframe").length >= 42, null, { timeout: 30_000 }).then(() => true, () => false);
   check("the panel's setting warms up every card on the page, small or off screen", allWarm, `${await frames()} frames`);
