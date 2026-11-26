@@ -30,7 +30,19 @@ import { useEffect, useMemo } from "react";
 const LANGUAGES = { bash, c, cpp, css, fortran, go, ini, javascript, json, julia, latex, markdown, plaintext, python, r, rust, sql, typescript, xml, yaml };
 for (const [name, language] of Object.entries(LANGUAGES)) hljs.registerLanguage(name, language);
 
-/** The code takes the pointer for itself (the caption still moves the card), so a drag selects text and a double-click a word, as in an editor; `onPress` lets the board drop its own selection, so Cmd/Ctrl+C copies the text, not the card. */
+/** Whether a screen point lies on a line's text or on the horizontal scrollbar of the code area; the empty space around and after the lines belongs to the card. */
+function onTextOrScrollbar(pre: HTMLPreElement, x: number, y: number): boolean {
+  const box = pre.getBoundingClientRect();
+  const scale = box.height / pre.offsetHeight || 1;
+  if (y > box.top + (pre.clientTop + pre.clientHeight) * scale) return true;
+  const code = pre.querySelector("code");
+  if (!code) return false;
+  const half = (parseFloat(getComputedStyle(code).lineHeight) * scale) / 2;
+  for (const line of code.getClientRects()) if (line.width > 0 && x >= line.left && x <= line.right && Math.abs(y - (line.top + line.bottom) / 2) <= half) return true;
+  return false;
+}
+
+/** A press on the code's text takes the pointer for itself, so a drag selects text and a double-click a word, as in an editor; a press anywhere else on the card (its caption, the margins, the space after a line) selects, moves and resizes the card. `onPress` lets the board drop its own selection, so Cmd/Ctrl+C copies the text, not the card. */
 export function CodeView({ code, language, caption, onRendered, onPress }: { code: string; language: string; caption: string; onRendered: () => void; onPress: () => void }) {
   const html = useMemo(() => hljs.highlight(code, { language: hljs.getLanguage(language) ? language : "plaintext", ignoreIllegals: true }).value, [code, language]);
   useEffect(() => {
@@ -42,7 +54,7 @@ export function CodeView({ code, language, caption, onRendered, onPress }: { cod
       <figcaption className="code-caption">{caption}</figcaption>
       <pre
         onPointerDown={(event) => {
-          if (event.button !== 0) return;
+          if (event.button !== 0 || !onTextOrScrollbar(event.currentTarget, event.clientX, event.clientY)) return;
           event.stopPropagation();
           onPress();
         }}

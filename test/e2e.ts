@@ -452,7 +452,11 @@ try {
   check("a code card takes the height of its code", codeGrew, String((JSON.parse(readFileSync(join(board, "pages", "main", "cards", "listing", "card.json"), "utf8")) as { h: number }).h));
   await page.waitForTimeout(400);
   const codeBox = (await page.locator(".code-card pre").first().boundingBox())!;
-  await page.mouse.move(codeBox.x + 14, codeBox.y + 14);
+  const firstWord = (await page.locator(".code-card .hljs-keyword").first().boundingBox())!;
+  await page.mouse.click(codeBox.x + codeBox.width - 10, firstWord.y + firstWord.height / 2);
+  const pickedByMargin = await page.evaluate(() => (window as unknown as { __TABULA_EDITOR__: { getSelectedShapeIds(): string[] } }).__TABULA_EDITOR__.getSelectedShapeIds());
+  check("a click on a code card beside its text selects the card", pickedByMargin.length === 1 && pickedByMargin[0]!.endsWith("listing"), JSON.stringify(pickedByMargin));
+  await page.mouse.move(firstWord.x + 1, firstWord.y + firstWord.height / 2);
   await page.mouse.down();
   await page.mouse.move(codeBox.x + codeBox.width - 10, codeBox.y + codeBox.height - 8, { steps: 8 });
   await page.mouse.up();

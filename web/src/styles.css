@@ -546,9 +546,8 @@ ol.references .csl-bib-body, ol.references .csl-entry { display: inline; }
 /* A code card: the text highlighted in a monospace face under a caption naming its file. */
 .code-block { box-sizing: border-box; width: 100%; margin: 0; border: 1px solid var(--line-soft); border-radius: var(--radius-card); background: #f6f8fa; overflow: hidden; }
 .code-caption { padding: 6px 12px; border-bottom: 1px solid var(--line-soft); font-family: var(--mono); font-size: 11px; color: var(--ink-muted); }
-.code-block pre { margin: 0; padding: 10px 12px; overflow-x: auto; pointer-events: all; cursor: text; }
-.code-block pre, .code-block pre * { -webkit-user-select: text; user-select: text; }
+.code-block pre { margin: 0; padding: 10px 12px; overflow-x: auto; pointer-events: all; }
+.code-block code, .code-block code * { -webkit-user-select: text; user-select: text; cursor: text; }
 .code-block pre ::selection { background: rgb(10 132 255 / 0.25); }
-.code-caption { cursor: grab; }
 .code-block code.hljs { display: inline; overflow: visible; padding: 0; background: transparent; font-family: var(--mono); font-size: 12px; line-height: 1.5; white-space: pre; }
 .code-card .text-edit { font-family: var(--mono); font-size: 12px; }
