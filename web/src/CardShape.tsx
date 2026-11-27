@@ -363,6 +363,12 @@ function prefetch(src: string): void {
 const measured = new Set<string>();
 /** The picture a frame answered to {board: "snapshot"} just before it unmounted, shown until the card's output changes. */
 const snapshots = new Map<string, { src: string; png: string }>();
+/** Frames that have said, by posting {board: "snapshots"}, that they answer {board: "snapshot"}. */
+const answering = new WeakSet<MessageEventSource>();
+addEventListener("message", (event) => {
+  if ((event.data as { board?: unknown } | null)?.board === "snapshots" && event.source) answering.add(event.source);
+});
+const answersSnapshot = (frame: HTMLIFrameElement | null): boolean => !!frame?.contentWindow && answering.has(frame.contentWindow);
 
 function askSnapshot(frame: HTMLIFrameElement | null): Promise<string | null> {
   const win = frame?.contentWindow;
@@ -383,12 +389,13 @@ function askSnapshot(frame: HTMLIFrameElement | null): Promise<string | null> {
   });
 }
 
+let probePen: CanvasRenderingContext2D | null = null;
+
 /** Whether a canvas holds a drawn picture: a WebGPU canvas or a WebGL one that dropped its buffer reads back empty. */
 function drawnOn(canvas: HTMLCanvasElement): boolean {
-  const probe = document.createElement("canvas");
-  probe.width = 8;
-  probe.height = 8;
-  const pen = probe.getContext("2d", { willReadFrequently: true })!;
+  probePen ??= Object.assign(document.createElement("canvas"), { width: 8, height: 8 }).getContext("2d", { willReadFrequently: true })!;
+  const pen = probePen;
+  pen.clearRect(0, 0, 8, 8);
   pen.drawImage(canvas, 0, 0, 8, 8);
   const pixels = pen.getImageData(0, 0, 8, 8).data;
   for (let i = 3; i < pixels.length; i += 4) if (pixels[i]! > 0) return true;
@@ -396,10 +403,7 @@ function drawnOn(canvas: HTMLCanvasElement): boolean {
 }
 
 /**
- * The frame's view as it is now, for the poster of a card put to sleep (taken every second while it is live, since a
- * card that has left the screen is no longer drawn): the card's current poster underneath, and every
- * drawn canvas of the frame (and of its shadow roots and same-site frames) copied over it at its place. Null when the frame is from
- * another site or no canvas could be read.
+ * The frame's view as it is now, for the poster of a card put to sleep: the card's current poster underneath, and every drawn canvas of the frame (and of its shadow roots and same-site frames) copied over it at its place. Null when the frame is from another site or no canvas could be read. A live frame is copied every second, since a card that has left the screen is no longer drawn, unless it has said it answers {board: "snapshot"}: every copy of another frame's canvas holds GPU memory the browser frees late, and sixty live viewers copied every second grew it by about 100 MB a second.
  */
 function captureFrame(frame: HTMLIFrameElement | null, under: HTMLImageElement | null): HTMLCanvasElement | null {
   if (!frame) return null;
@@ -408,14 +412,7 @@ function captureFrame(frame: HTMLIFrameElement | null, under: HTMLImageElement |
     const height = frame.clientHeight;
     const top = frame.contentDocument;
     if (!top || !width || !height) return null;
-    const density = Math.min(SNAPSHOT_DENSITY_MAX, devicePixelRatio || 1);
-    const picture = document.createElement("canvas");
-    picture.width = Math.round(width * density);
-    picture.height = Math.round(height * density);
-    const pen = picture.getContext("2d")!;
-    pen.scale(density, density);
-    if (under?.complete && under.naturalWidth > 0) pen.drawImage(under, 0, 0, width, height);
-    let copied = 0;
+    let pen: CanvasRenderingContext2D | null = null;
     const roots: { root: Document | ShadowRoot; x: number; y: number }[] = [{ root: top, x: 0, y: 0 }];
     while (roots.length) {
       const { root, x, y } = roots.shift()!;
@@ -434,11 +431,19 @@ function captureFrame(frame: HTMLIFrameElement | null, under: HTMLImageElement |
         const canvas = element as HTMLCanvasElement;
         const box = canvas.getBoundingClientRect();
         if (box.width < 1 || box.height < 1 || !canvas.width || !canvas.height || !drawnOn(canvas)) continue;
+        if (!pen) {
+          const density = Math.min(SNAPSHOT_DENSITY_MAX, devicePixelRatio || 1);
+          const picture = document.createElement("canvas");
+          picture.width = Math.round(width * density);
+          picture.height = Math.round(height * density);
+          pen = picture.getContext("2d")!;
+          pen.scale(density, density);
+          if (under?.complete && under.naturalWidth > 0) pen.drawImage(under, 0, 0, width, height);
+        }
         pen.drawImage(canvas, x + box.left, y + box.top, box.width, box.height);
-        copied += 1;
       }
     }
-    return copied ? picture : null;
+    return pen?.canvas ?? null;
   } catch {
     return null;
   }
@@ -471,7 +476,7 @@ function PosterFrame({ src, card, onHeight }: { src: string; card: Card; onHeigh
   useEffect(() => {
     if (!mounted) return;
     const timer = setInterval(() => {
-      if (boardMoving(editor)) return;
+      if (boardMoving(editor) || answersSnapshot(liveFrame())) return;
       whenIdle(() => {
         if (!boardMoving(editor)) lastView.current = captureFrame(liveFrame(), posterShown()) ?? lastView.current;
       });
@@ -577,9 +582,8 @@ function PosterFrame({ src, card, onHeight }: { src: string; card: Card; onHeigh
     const timer = setTimeout(
       () => {
         const frame = liveFrame();
-        const view = captureFrame(frame, posterShown()) ?? lastView.current;
         void askSnapshot(frame).then((answered) => {
-          const png = answered ?? view?.toDataURL("image/png");
+          const png = answered ?? (captureFrame(frame, posterShown()) ?? lastView.current)?.toDataURL("image/png");
           lastView.current = null;
           if (png) snapshots.set(key, { src, png });
           touched.current = false;
