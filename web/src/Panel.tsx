@@ -12,7 +12,7 @@
 import { closestCorners, DndContext, DragOverlay, PointerSensor, useDroppable, useSensor, useSensors, type DragEndEvent, type DragStartEvent } from "@dnd-kit/core";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Check, ChevronRight, KanbanSquare, Copy, Lock, LockOpen, MessageSquare, PanelRight, Settings2 } from "lucide-react";
+import { Check, ChevronRight, KanbanSquare, Copy, Lock, LockOpen, MessageSquare, PanelRight, Settings as Cog } from "lucide-react";
 import { CommentInput } from "./CommentInput";
 import { useEffect, useRef, useState } from "react";
 import { useValue, type Editor } from "tldraw";
@@ -41,8 +41,8 @@ function Settings({ page }: { page: string }) {
   }, [open]);
   return (
     <div ref={root} className="panel-settings">
-      <button className="icon-button small" aria-label="Settings" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <Settings2 size={15} strokeWidth={1.75} />
+      <button className="icon-button" aria-label="Settings" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Cog size={16} strokeWidth={1.75} />
       </button>
       {open ? (
         <div className="settings-popover pane" role="dialog" aria-label="Settings">

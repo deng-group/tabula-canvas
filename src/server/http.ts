@@ -2,9 +2,11 @@
  * What every tabula HTTP surface shares: JSON routes that answer a refusal as 400 with its fix, an event stream, and
  * files served from inside one folder only.
  */
-import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { extname, join, resolve, sep } from "node:path";
+import { gzipSync } from "node:zlib";
 import { Refused } from "../core/board.js";
 
 const TYPES: Record<string, string> = {
@@ -118,17 +120,81 @@ const KEEP_DRAWN = `<script>(function(){var own=HTMLCanvasElement.prototype.getC
 /** What a content-addressed file (a card's output, whose folder is named by the hash of what made it) may be cached for: a frame put to sleep and woken again loads from the browser's cache. */
 export const IMMUTABLE = "private, max-age=604800, immutable";
 
-/** A file for a card frame: like `sendFile`, with an HTML page given the KEEP_DRAWN script ahead of its own. */
-export function sendFrameFile(res: ServerResponse, root: string, relative: string, cache = "no-cache"): void {
+/** An inline script or style at least this long (characters) is moved out of a frame's page into the board's shared files, so the code every smart card carries (a cavitas viewer's 2.5 MB) is downloaded once and cached, not once per card. */
+const SHARED_FROM = 32_768;
+
+const JS_TYPES = new Set(["", "module", "text/javascript", "application/javascript"]);
+
+/** Each frame page as served, by file, modification and shared address: its large inline code swapped for shared files, and its gzip. */
+const framePages = new Map<string, { page: Buffer; zipped: Buffer }>();
+
+/** Send a body, gzipped when the browser accepts it. */
+function sendBody(res: ServerResponse, type: string, cache: string, page: Buffer, zipped: Buffer): void {
+  const gzip = /\bgzip\b/.test(String(res.req?.headers["accept-encoding"] ?? ""));
+  const headers: Record<string, string> = {
+    "content-type": type,
+    "cache-control": cache,
+    vary: "accept-encoding",
+  };
+  if (gzip) headers["content-encoding"] = "gzip";
+  res.writeHead(200, headers);
+  res.end(gzip ? zipped : page);
+}
+
+/** Write `code` into `sharedDir` under its digest, with its gzip beside it, and return the file name. */
+function share(sharedDir: string, code: string, extension: string): string {
+  const name = `${createHash("sha256").update(code).digest("hex")}.${extension}`;
+  const file = join(sharedDir, name);
+  if (!existsSync(file)) {
+    mkdirSync(sharedDir, { recursive: true });
+    writeFileSync(`${file}.gz`, gzipSync(code));
+    writeFileSync(file, code);
+  }
+  return name;
+}
+
+/** A page with every large inline script and style moved into `sharedDir` and loaded from `sharedUrl`; small ones, data blocks and scripts with a `src` stay. */
+function withSharedCode(page: string, sharedDir: string, sharedUrl: string): string {
+  const scripts = page.replace(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi, (whole, attributes: string, code: string) => {
+    const type = /\btype\s*=\s*["']?([^"'\s>]*)/i.exec(attributes)?.[1]?.toLowerCase() ?? "";
+    if (code.length < SHARED_FROM || /\bsrc\s*=/i.test(attributes) || !JS_TYPES.has(type)) return whole;
+    return `<script${attributes} src="${sharedUrl}${share(sharedDir, code, "js")}"></script>`;
+  });
+  return scripts.replace(/<style\b([^>]*)>([\s\S]*?)<\/style>/gi, (whole, attributes: string, code: string) => {
+    if (code.length < SHARED_FROM) return whole;
+    return `<link rel="stylesheet"${attributes.replace(/\s*rel\s*=\s*["']?stylesheet["']?/i, "")} href="${sharedUrl}${share(sharedDir, code, "css")}">`;
+  });
+}
+
+/** A file for a card frame: like `sendFile`, with an HTML page given the KEEP_DRAWN script ahead of its own and its large inline code moved into the board's shared files (`sharedDir`, served at `sharedUrl`, relative to the page), sent gzipped. */
+export function sendFrameFile(res: ServerResponse, root: string, relative: string, cache: string, sharedDir: string, sharedUrl: string): void {
   const full = resolve(root, relative);
   const inside = full === resolve(root) || full.startsWith(resolve(root) + sep);
   const isHtml = extname(full) === ".html" || extname(full) === ".htm";
   if (!inside || !isHtml || !existsSync(full) || !statSync(full).isFile()) return sendFile(res, root, relative, false, cache);
-  const page = readFileSync(full, "utf8");
-  const head = /<head[^>]*>/i.exec(page) ?? /<!doctype[^>]*>/i.exec(page);
-  const at = head ? head.index + head[0].length : 0;
-  res.writeHead(200, { "content-type": TYPES[".html"]!, "cache-control": cache });
-  res.end(page.slice(0, at) + KEEP_DRAWN + page.slice(at));
+  const stat = statSync(full);
+  const key = `${full}:${stat.mtimeMs}:${stat.size}:${sharedUrl}`;
+  let served = framePages.get(key);
+  if (!served) {
+    const own = readFileSync(full, "utf8");
+    const head = /<head[^>]*>/i.exec(own) ?? /<!doctype[^>]*>/i.exec(own);
+    const at = head ? head.index + head[0].length : 0;
+    const page = Buffer.from(withSharedCode(own.slice(0, at) + KEEP_DRAWN + own.slice(at), sharedDir, sharedUrl));
+    served = { page, zipped: gzipSync(page) };
+    framePages.set(key, served);
+  }
+  sendBody(res, TYPES[".html"]!, cache, served.page, served.zipped);
+}
+
+/** A shared file written by `sendFrameFile`: named by its digest, so cached for good, and sent gzipped. */
+export function sendSharedFile(res: ServerResponse, sharedDir: string, name: string): void {
+  const file = join(sharedDir, name);
+  if (!/^[0-9a-f]{64}\.(js|css)$/.test(name) || !existsSync(file)) {
+    res.writeHead(404, { "content-type": "text/plain" });
+    res.end("not found\n");
+    return;
+  }
+  sendBody(res, TYPES[extname(name)]!, IMMUTABLE, readFileSync(file), readFileSync(`${file}.gz`));
 }
 
 export function readBody(req: IncomingMessage): Promise<Body> {

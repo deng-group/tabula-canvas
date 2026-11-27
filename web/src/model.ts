@@ -169,7 +169,7 @@ export const openComment = atom<string | null>("openComment", null);
 export const activeCard = atom<string | null>("activeCard", null);
 /** Where the pointer is on the page, for waking a card's frame as the pointer comes near it. */
 export const pointerAt = atom<{ x: number; y: number } | null>("pointerAt", null);
-/** Whether every card of a page is kept warm (its frame live), by page id, as the right panel's settings set it; a page not listed is warm, the default. Remembered per browser. */
+/** Whether every card of a page is kept warm (its frame live), by page id, as the right panel's settings set it; a page not listed is not warm, the default. Remembered per browser. */
 const WARM_KEY = `tabula.warm.${TOKEN ?? "home"}`;
 function storedWarm(): Record<string, boolean> {
   try {
@@ -179,7 +179,7 @@ function storedWarm(): Record<string, boolean> {
   }
 }
 const warmPages = atom<Record<string, boolean>>("warmPages", storedWarm());
-export const warmsAll = (page: string) => warmPages.get()[page] ?? true;
+export const warmsAll = (page: string) => warmPages.get()[page] ?? false;
 export function setWarmAll(page: string, on: boolean): void {
   const next = { ...warmPages.get(), [page]: on };
   warmPages.set(next);

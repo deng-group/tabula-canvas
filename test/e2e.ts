@@ -96,7 +96,7 @@ watcher.stdout.on("data", (chunk: Buffer) => (watched += chunk.toString()));
 
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1400, height: 800 } });
-// Every page warms all its cards by default; the checks below of posters, sleep and measuring turn that off for their pages.
+// No page warms all its cards by default; the checks below of posters, sleep and measuring also say so explicitly for their pages.
 const coolPages = (token: string, pages: string[]) => {
   const off: Record<string, boolean> = {};
   for (const id of pages) off[id] = false;

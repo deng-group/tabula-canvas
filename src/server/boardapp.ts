@@ -19,7 +19,7 @@ import { queueOrder, USER } from "../core/comments.js";
 import type { Citations } from "./citations.js";
 import { CommentStore } from "./comments.js";
 import { Posters } from "./posters.js";
-import { Events, IMMUTABLE, notFound, Routes, sendFile, sendFrameFile, text, type Body } from "./http.js";
+import { Events, IMMUTABLE, notFound, Routes, sendFile, sendFrameFile, sendSharedFile, text, type Body } from "./http.js";
 import { Runner, type CardState } from "./runner.js";
 import { BoardStore, writeAtomic } from "./store.js";
 
@@ -1338,14 +1338,17 @@ export class BoardApp {
       if (!file) return (notFound(res, path, req.method), true);
       return (sendFile(res, dirname(file), basename(file)), true);
     }
-    if (path.startsWith("/cache/")) return (sendFrameFile(res, join(this.store.root, ".tabula", "cache"), path.slice("/cache/".length), IMMUTABLE), true);
+    const shared = join(this.store.root, ".tabula", "shared");
+    const sharedFromFrame = `${"../".repeat(path.split("/").length - 2)}shared/`;
+    if (path.startsWith("/shared/")) return (sendSharedFile(res, shared, path.slice("/shared/".length)), true);
+    if (path.startsWith("/cache/")) return (sendFrameFile(res, join(this.store.root, ".tabula", "cache"), path.slice("/cache/".length), IMMUTABLE, shared, sharedFromFrame), true);
     if (path.startsWith("/comments/")) return (sendFile(res, this.comments.dir(), path.slice("/comments/".length)), true);
     const embed = /^\/embed\/([^/]+)\/([^/]+)\/(.*)$/.exec(path);
     if (embed) {
       const file = this.store.card(embed[1]!, embed[2]!).embed;
       if (!file || isUrl(file)) return false;
       const wanted = embed[3] || basename(file);
-      return (sendFrameFile(res, dirname(file), wanted), true);
+      return (sendFrameFile(res, dirname(file), wanted, "no-cache", shared, sharedFromFrame), true);
     }
     return false;
   }
