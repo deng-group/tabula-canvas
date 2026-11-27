@@ -517,8 +517,8 @@ async function watch(board: string, once: boolean): Promise<void> {
       buffer = buffer.slice(end + 2);
       end = buffer.indexOf("\n\n");
       if (!frame.startsWith("data: ")) continue;
-      const event = JSON.parse(frame.slice(6)) as { type: string; comment?: { id: string; page: string; cards: string[]; region: number[]; status: string }; message?: { author: string; text: string; shot?: string } | null };
-      if (event.type !== "comment" || !event.comment || !event.message || event.message.author !== "user") continue;
+      const event = JSON.parse(frame.slice(6)) as { type: string; shotPending?: boolean; comment?: { id: string; page: string; cards: string[]; region: number[]; status: string }; message?: { author: string; text: string; shot?: string } | null };
+      if (event.type !== "comment" || event.shotPending || !event.comment || !event.message || event.message.author !== "user") continue;
       const comment = event.comment;
       const shot = event.message.shot ? join(board, ".tabula", "comments", comment.id, event.message.shot) : null;
       process.stdout.write(`${JSON.stringify({ comment: comment.id, page: comment.page, cards: comment.cards, region: comment.region, text: event.message.text, shot, reply: `tabula comment reply ${comment.id} --text "<answer>"` })}\n`);

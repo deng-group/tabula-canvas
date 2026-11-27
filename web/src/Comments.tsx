@@ -46,9 +46,10 @@ export function CommentLayer() {
   };
   const send = async (text: string) => {
     if (!box) return;
-    await addComment(page, box, text, `${Date.now()}-${Math.random().toString(36).slice(2)}`, picked ? [picked] : undefined);
+    const sent = addComment(page, box, text, `${Date.now()}-${Math.random().toString(36).slice(2)}`, picked ? [picked] : undefined);
     discard();
     tool.set("select");
+    await sent;
   };
   return (
     <div className="comment-layer">

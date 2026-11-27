@@ -1,11 +1,13 @@
 /**
  * Comments on disk, one folder each under `.tabula/comments/<id>/`: `comment.json` and the region screenshots taken
  * as messages arrive. Screenshots need Playwright; without it a comment is kept without them and the reason is said once.
+ * A message is saved and answered at once; its screenshot is taken after, saved into the message and announced through
+ * `shotTaken`, so sending a comment never waits for the browser.
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { coveredCards, Refused, type Region } from "../core/board.js";
-import { commentId, statusAfter, USER, type BoardComment, type CommentStatus } from "../core/comments.js";
+import { commentId, statusAfter, USER, type BoardComment, type CommentMessage, type CommentStatus } from "../core/comments.js";
 import type { BoardStore } from "./store.js";
 import { writeAtomic } from "./store.js";
 
@@ -20,6 +22,7 @@ export class CommentStore {
   constructor(
     private readonly store: BoardStore,
     private readonly base: () => string,
+    private readonly shotTaken: (comment: BoardComment, message: CommentMessage) => void,
   ) {
     const dir = this.dir();
     if (!existsSync(dir)) return;
@@ -79,8 +82,7 @@ export class CommentStore {
       updatedAt: now,
     };
     this.save(comment);
-    comment.thread[0]!.shot = (await this.shoot(comment, "shot-0.png")) ?? undefined;
-    this.save(comment);
+    this.shootLater(comment, comment.thread[0]!, "shot-0.png");
     return comment;
   }
 
@@ -89,11 +91,13 @@ export class CommentStore {
     if (!text.trim()) throw new Refused("a reply needs a message", `tabula comment reply ${id} --text "<message>"`);
     if ((comment.status === "resolved" || comment.status === "held") && author !== USER)
       throw new Refused(`comment ${id} is ${comment.status}; agents leave it until the user moves it back to the queue`, "tabula comments --open");
-    const shot = author === USER ? await this.shoot(comment, `shot-${comment.thread.length}.png`) : null;
-    comment.thread.push({ author, at: new Date().toISOString(), text, ...(shot ? { shot } : {}) });
+    const shotName = `shot-${comment.thread.length}.png`;
+    const message: CommentMessage = { author, at: new Date().toISOString(), text };
+    comment.thread.push(message);
     comment.status = statusAfter(author);
     comment.updatedAt = new Date().toISOString();
     this.save(comment);
+    if (author === USER) this.shootLater(comment, message, shotName);
     return comment;
   }
 
@@ -131,6 +135,15 @@ export class CommentStore {
       process.stderr.write(`comment screenshots need Playwright and its Chromium (bunx playwright install chromium): ${(error as Error).message.split("\n")[0]}\n`);
       return null;
     }
+  }
+
+  /** Take a message's screenshot after it has been saved and answered, then save it into the message and announce it. */
+  private shootLater(comment: BoardComment, message: CommentMessage, name: string): void {
+    void this.shoot(comment, name).then((shot) => {
+      if (shot) message.shot = shot;
+      this.save(comment);
+      this.shotTaken(comment, message);
+    });
   }
 
   /** The region as the board shows it now, rendered by the board's own page in shot mode. */

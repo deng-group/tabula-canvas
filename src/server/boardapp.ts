@@ -103,7 +103,7 @@ export class BoardApp {
       this.emit({ type: "card-state", page, card, state: this.publicState(state) });
       if (!state.running && state.output && "html" in state.output) this.posters.refresh(page, card);
     });
-    this.comments = new CommentStore(this.store, () => `${origin()}/${this.token}`);
+    this.comments = new CommentStore(this.store, () => `${origin()}/${this.token}`, (comment, message) => this.emit({ type: "comment", comment, message }));
     this.posters = new Posters(this.store, this.runner, this.comments, () => `${origin()}/${this.token}`);
     this.defineRoutes();
     for (const pageId of this.store.board.pages) for (const card of this.store.cardsOf(pageId)) this.runner.refresh(card);
@@ -1241,12 +1241,13 @@ export class BoardApp {
     this.routes.on("POST", "/api/comments", async (_p, body) => {
       const region = body.region === undefined || body.region === null ? null : (body.region as Region);
       const comment = await this.comments.add(text(body.page, "page", "--page <page>"), region, text(body.text, "text", '--text "<message>"'), typeof body.author === "string" ? body.author : USER, typeof body.nonce === "string" ? body.nonce : undefined, Array.isArray(body.cards) ? body.cards.map(String) : undefined);
-      this.emit({ type: "comment", comment, message: comment.thread[0] });
+      this.emit({ type: "comment", comment, message: comment.thread[0], shotPending: comment.thread[0]!.author === USER });
       return comment;
     });
     this.routes.on("POST", "/api/comments/([^/]+)/messages", async ([id], body) => {
       const comment = await this.comments.reply(id!, text(body.text, "text", '--text "<message>"'), typeof body.author === "string" ? body.author : USER);
-      this.emit({ type: "comment", comment, message: comment.thread[comment.thread.length - 1] });
+      const message = comment.thread[comment.thread.length - 1]!;
+      this.emit({ type: "comment", comment, message, shotPending: message.author === USER });
       return comment;
     });
     this.routes.on("POST", "/api/comments/([^/]+)/resolve", ([id], body) => {

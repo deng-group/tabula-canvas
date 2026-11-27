@@ -437,12 +437,43 @@ export const renameBoard = (title: string) => call("PATCH", `/workspace/api/boar
 
 export const movePage = (id: string, before: string | null) => call("POST", `/api/pages/${id}/move`, { before });
 
-export const addComment = (page: string, region: [number, number, number, number] | null, text: string, nonce: string, cards?: string[]) =>
-  call("POST", "/api/comments", { page, region, text, nonce, cards }) as Promise<BoardComment>;
+/** Show a comment at once, as sent by the user, and send it; the server's copy replaces it, and a refused send takes it away again. */
+export async function addComment(page: string, region: [number, number, number, number] | null, text: string, nonce: string, cards?: string[]): Promise<void> {
+  const now = new Date().toISOString();
+  const shown: BoardComment = {
+    id: `sending-${nonce}`,
+    page,
+    region,
+    cards: cards ?? [],
+    thread: [{ author: "user", at: now, text }],
+    status: "open",
+    createdAt: now,
+    updatedAt: now,
+  };
+  comments.set([...comments.get(), shown]);
+  try {
+    const saved = (await call("POST", "/api/comments", { page, region, text, nonce, cards })) as BoardComment;
+    const others = comments.get().filter((comment) => comment.id !== shown.id && comment.id !== saved.id);
+    comments.set([...others, saved]);
+  } catch {
+    comments.set(comments.get().filter((comment) => comment.id !== shown.id));
+  }
+}
 
 export const moveComment = (id: string, change: { status?: CommentStatus; rank?: number }) => call("PATCH", `/api/comments/${id}`, change);
 
-export const replyComment = (id: string, text: string) => call("POST", `/api/comments/${id}/messages`, { text });
+/** Show a reply at once, as sent by the user, and send it; a refused send takes it away again. */
+export async function replyComment(id: string, text: string): Promise<void> {
+  const message = { author: "user", at: new Date().toISOString(), text };
+  const withMessage = (comment: BoardComment): BoardComment => ({ ...comment, thread: [...comment.thread, message], status: "open", updatedAt: message.at });
+  comments.set(comments.get().map((comment) => (comment.id === id ? withMessage(comment) : comment)));
+  try {
+    const saved = (await call("POST", `/api/comments/${id}/messages`, { text })) as BoardComment;
+    comments.set(comments.get().map((comment) => (comment.id === id ? saved : comment)));
+  } catch {
+    comments.set(comments.get().map((comment) => (comment.id === id ? { ...comment, thread: comment.thread.filter((m) => m !== message) } : comment)));
+  }
+}
 
 export const resolveComment = (id: string) => call("POST", `/api/comments/${id}/resolve`, {});
 

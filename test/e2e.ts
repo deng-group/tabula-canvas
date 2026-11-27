@@ -374,13 +374,22 @@ try {
   await page.locator(".composer textarea").fill("is this right?");
   await page.keyboard.press("Enter");
   await page.keyboard.press("Enter");
+  const sentAt = Date.now();
   await page.waitForFunction(() => !document.querySelector(".composer"), null, { timeout: 30_000 });
+  const shownAfter = await page.waitForFunction(() => [...document.querySelectorAll(".thread")].some((t) => t.textContent?.includes("is this right?")), null, { timeout: 30_000 }).then(() => Date.now() - sentAt);
+  check("a sent comment shows in the panel at once, before its screenshot", shownAfter < 500, `${shownAfter} ms`);
   await page.waitForTimeout(800);
   const listed = (await (await fetch(`${base}/api/comments`)).json()) as { id: string; cards: string[]; region: number[]; thread: { shot?: string }[] }[];
   const tableCard = JSON.parse(readFileSync(join(board, "pages", "main", "cards", "table", "card.json"), "utf8")) as { x: number; y: number; w: number; h: number };
   check("Enter pressed twice sends the comment once", listed.length === 1, `${listed.length} comments`);
   check("a single click with the comment tool takes the whole card", JSON.stringify(listed[0]?.region) === JSON.stringify([tableCard.x, tableCard.y, tableCard.w, tableCard.h]) && listed[0]?.cards.join() === "table", `${JSON.stringify(listed[0]?.region)} ${listed[0]?.cards}`);
-  check("the comment has a screenshot", !!listed[0]?.thread[0]?.shot);
+  let shotLanded = !!listed[0]?.thread[0]?.shot;
+  for (let i = 0; i < 60 && !shotLanded; i++) {
+    await page.waitForTimeout(500);
+    const again = (await (await fetch(`${base}/api/comments`)).json()) as { thread: { shot?: string }[] }[];
+    shotLanded = !!again[0]?.thread[0]?.shot;
+  }
+  check("the comment has a screenshot, taken after the send was answered", shotLanded);
   check("a sent comment draws no box until it is opened", (await page.locator(".comment-box").count()) === 0);
   await page.locator(".thread-press").first().click();
   await page.waitForTimeout(300);
@@ -418,7 +427,11 @@ try {
   await page.getByLabel("Comment on this page").fill("the whole page looks off");
   await page.locator(".comments-foot .comment-send").click();
   await page.waitForFunction(() => [...document.querySelectorAll(".thread")].some((t) => t.textContent?.includes("the whole page looks off")), null, { timeout: 30_000 });
-  const pageWide = ((await (await fetch(`${base}/api/comments`)).json()) as { region: unknown; thread: { text: string; shot?: string }[] }[]).find((c) => c.thread[0]?.text === "the whole page looks off");
+  let pageWide: { region: unknown; thread: { text: string; shot?: string }[] } | undefined;
+  for (let i = 0; i < 60 && !pageWide?.thread[0]?.shot; i++) {
+    if (i) await page.waitForTimeout(500);
+    pageWide = ((await (await fetch(`${base}/api/comments`)).json()) as { region: unknown; thread: { text: string; shot?: string }[] }[]).find((c) => c.thread[0]?.text === "the whole page looks off");
+  }
   check("the send button sends a comment on the whole page", !!pageWide && pageWide.region === null, JSON.stringify(pageWide?.region));
   check("a whole-page comment has a screenshot of the page", !!pageWide?.thread[0]?.shot);
   await page.locator(".thread-press", { hasText: "the whole page looks off" }).click();
