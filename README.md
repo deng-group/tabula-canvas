@@ -6,12 +6,32 @@ The canvas is [tldraw](https://tldraw.dev) (its licence shows a watermark withou
 
 ## Install
 
+Needs [bun](https://bun.sh) and git; script cards run with any Python 3.
+
 ```bash
+git clone https://github.com/deng-group/tabula-canvas.git ~/tabula
 cd ~/tabula && bun install && (cd web && bun install && bunx vite build)
-ln -s ~/tabula/bin/tabula ~/.local/bin/tabula
+mkdir -p ~/.local/bin && ln -sf ~/tabula/bin/tabula ~/.local/bin/tabula
+bunx playwright install chromium    # comment screenshots and card posters
+tabula skill install                # the agent manual, as the skill `tabula`
 ```
 
-`bin/tabula` runs `src/cli/main.ts` with bun. Comment screenshots use Playwright's Chromium (`bunx playwright install chromium`); without it a comment is kept without one.
+`bin/tabula` runs `src/cli/main.ts` with bun. Comment screenshots and posters use Playwright's Chromium; without it a comment is kept without a screenshot and an HTML card stays live instead of showing a poster.
+
+### Install with an agent
+
+Paste this prompt into a coding agent (Claude Code, Codex or another) on the machine where tabula should run:
+
+```text
+Install tabula from https://github.com/deng-group/tabula-canvas and report the outcome of each step.
+1. Run `bun --version`. If it fails, install bun with `curl -fsSL https://bun.sh/install | bash` and add ~/.bun/bin to PATH for this shell and in the shell profile.
+2. If ~/tabula does not exist, `git clone https://github.com/deng-group/tabula-canvas.git ~/tabula`; if it exists and is this repository, `git -C ~/tabula pull --ff-only`.
+3. `cd ~/tabula && bun install && (cd web && bun install && bunx vite build)`; the build must end with web/dist/index.html present.
+4. `mkdir -p ~/.local/bin && ln -sf ~/tabula/bin/tabula ~/.local/bin/tabula`; make sure ~/.local/bin is on PATH.
+5. `cd ~/tabula && bunx playwright install chromium`. If it fails (no network, missing system libraries), say so and continue: tabula works without it, only comment screenshots and card posters are missing.
+6. `tabula skill install` (writes ~/.claude/skills/tabula/SKILL.md); for agents that read ~/.agents/skills also run `tabula skill install --agents`.
+7. Check: `tabula --help` prints the verbs and `tabula manual | head -5` prints the manual. Do not start a server; tell me to run `tabula home` to open the default workspace (~/tabula-boards) in the browser.
+```
 
 ## Workspaces and projects
 
