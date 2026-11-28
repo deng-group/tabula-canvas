@@ -85,6 +85,19 @@ images, viewers, tables, embeds) "Fig. 1.", "Fig. 2." across the board, in page 
 buttons and controls are not numbered. Science boards use both. Make an HTML card's own background transparent or
 white so it merges with the page.
 
+## Dense pages: the user reads at 120% zoom
+
+The user reads a board at 120% browser zoom (user, 2026-11-26: "at 120% zoom I get the best font size reading but I am barely having any info"), so a page must carry its information in little space while its text stays at full size. These rules come from the redesign of the VASP page of the board "Global minimum of the collaboration hosts":
+
+- **Small cards, full-size text.** Size cards for content, not for air: when a page feels empty at 120%, cut every card to half its width and height (or less) and scale the positions by the same factor, so the layout stays and the text keeps its size. A structure viewer can go to 150 x 150 and an MD viewer to 320 x 310.
+- **A section fills one screen at 120%**, about 1184 x 656 page units on a 1440 x 810 screen: a grid of charts sized so the whole section is seen at once with nothing else needed (user, 2026-11-26, on the PXRD grid: "see how this one can be improved with display in full screen at 120%").
+- **One gap, 8.** Cards sit 8 apart, and a card inside a section sits 8 from the section's edge, below a 24-high section title. Card captions, section titles and text cards then share the same left edge; nothing is indented on its own.
+- **Square, thin, the same border everywhere.** Cards, sections, code blocks, controls and buttons all have a 2 px corner and the same thin line (tabula's default since 2026-11-26: `--radius-card: 2px`, caption strip 20 px, section title 13 px with 4/8 padding, chart padding 2 px, table cells 3/6 px, no padding on paper text cards). Never bring back rounded pills or 16 px corners.
+- **No legend under each chart of a grid.** A grid of charts that share series gets one key line above the grid (which colour is what, and any offset each curve is raised by), the chart's own differences go into its caption, and every chart sets `"legend": "none"`. Axis labels are short and in LaTeX (`$2\\theta$ ($^\\circ$)`, "Normalised intensity"), so the plot takes most of the card.
+- **A script that draws its own SVG draws it at the card's size.** An HTML chart with a fixed viewBox scales its text down with the card (a 540-wide viewBox in a 276-wide card gives 5 px text): set the viewBox to the card's width and height and keep the text at 11 px, leaving room for labels at the right edge. A cavitas view's `height` is the card height minus the 20 px caption.
+- **Headings inside sections are bold paragraphs** (`**Zr**`, 20 high), not `###`, which needs 30 px and is clipped in a dense row.
+- **Text that will not fit at half size scrolls inside its card** (`--fixed` at the halved height) rather than growing past its neighbours; say which cards scroll.
+
 ## Workspaces and projects
 
 Boards usually live in a workspace (a folder with `tabula.json`; boards under `boards/`, grouped into project folders).
@@ -325,7 +338,7 @@ spread over one-screen pages the user walks with the buttons. These rules come f
 - The page grid on every page: three columns of span 4 (x 12, 492, 972, 456 wide) or two of span 6 (x 12, 732); content
   starts at y 64. Text cards are at most 560 wide (65-75 characters a line). A page stays inside 1440 x 810; more content
   is another page.
-- Cards that sit side by side are one gutter (24) apart; `check` reports another gap between neighbours.
+- Cards that sit side by side are one gutter apart: 24 on the page grid, 8 on a dense page (see Dense pages); `check` reports the 24 gutter, so its gap lines are expected on a dense page.
 - The first page holds the question (one sentence, one unknown), the structures it is about, the premise and the answer
   found, and a term card for each key term (what it means in plain words, its numbers).
 - Published measurements, published calculations, our results and our estimates are separate blocks; an estimate never

@@ -40,7 +40,7 @@ declare module "tldraw" {
 
 export type CardShape = TLShape<typeof CARD>;
 
-export const TITLE_BAR = 26;
+export const TITLE_BAR = 20;
 export const COLLAPSED_H = 28;
 
 const SHOT = new URLSearchParams(location.search).has("shot");

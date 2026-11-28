@@ -55,7 +55,7 @@
   --sans: var(--font-sans);
   --mono: var(--font-mono);
   /* The board's content cards keep their own corner; cards inside the panels take --radius-sm. */
-  --radius-card: 10px;
+  --radius-card: 2px;
   --radius-pane: var(--radius-xl);
   --pane-shadow: var(--glass-lift);
   --control-shadow: rgb(0 0 0 / 0.14) 0 1px 2px;
@@ -186,7 +186,7 @@ button { font: inherit; color: inherit; }
 .zoom-level { height: 32px; min-width: 52px; border-radius: 9999px; font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; }
 
 /* A variable's control, as a card on the canvas: its name is the handle, the slider takes the pointer. */
-.control-card { display: flex; align-items: center; padding: 0 16px; box-sizing: border-box; background: var(--glass-fill); border: 1px solid var(--line); border-radius: 9999px; cursor: grab; }
+.control-card { display: flex; align-items: center; padding: 0 8px; box-sizing: border-box; background: var(--glass-fill); border: 1px solid var(--line); border-radius: var(--radius-card); cursor: grab; }
 .variable { display: flex; align-items: center; gap: 12px; width: 100%; }
 .variable-name { color: var(--ink-muted); white-space: nowrap; }
 .variable output { min-width: 3ch; font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; }
@@ -199,7 +199,7 @@ button { font: inherit; color: inherit; }
 .variable input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border-radius: 50%; background: var(--raised); border: 1px solid var(--line-strong); box-shadow: 0 1px 3px rgb(22 22 26 / 0.2); }
 
 /* A chart card's output. */
-.card-chart { width: 100%; height: 100%; padding: 6px 6px 4px; box-sizing: border-box; display: flex; flex-direction: column; line-height: 1.2; }
+.card-chart { width: 100%; height: 100%; padding: 2px; box-sizing: border-box; display: flex; flex-direction: column; line-height: 1.2; }
 .chart-body { flex: 1; min-height: 0; display: flex; }
 .chart-plot { flex: 1; min-width: 0; min-height: 0; overflow: visible; display: flex; justify-content: center; }
 .chart-plot svg { overflow: visible; }
@@ -329,8 +329,8 @@ button { font: inherit; color: inherit; }
 .card.active .card-table-wrap { overflow: auto; }
 .card-table table { border-collapse: collapse; width: 100%; font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; }
 .card-table th { font-family: var(--sans); font-size: 11px; font-weight: 500; color: var(--ink-muted); text-align: left; position: sticky; top: 0; background: var(--paper); }
-.card-table th, .card-table td { border-bottom: 1px solid var(--line-soft); padding: 6px 12px; text-align: left; }
-.card-empty { color: var(--ink-muted); padding: 12px; }
+.card-table th, .card-table td { border-bottom: 1px solid var(--line-soft); padding: 3px 6px; text-align: left; }
+.card-empty { color: var(--ink-muted); padding: 6px; }
 .card-error { position: absolute; left: 0; right: 0; bottom: 0; max-height: 65%; overflow: auto; margin: 0; padding: 10px 12px; background: var(--danger-wash); color: var(--danger); font-family: var(--mono); font-size: 11px; line-height: 1.45; white-space: pre-wrap; border-top: 1px solid rgb(180 35 24 / 0.22); }
 
 /* Text blocks: words on the canvas, no frame until edited. */
@@ -452,7 +452,7 @@ button { font: inherit; color: inherit; }
 .markdown li { margin: 2px 0; }
 .markdown li > ul, .markdown li > ol { margin: 2px 0; }
 .markdown code { font-family: var(--mono); font-size: 0.86em; background: var(--whisper); padding: 1px 4px; border-radius: 4px; }
-.markdown pre { background: var(--whisper); padding: 8px 10px; border-radius: 8px; overflow: hidden; white-space: pre-wrap; }
+.markdown pre { background: var(--whisper); padding: 4px 6px; border-radius: var(--radius-card); overflow: hidden; white-space: pre-wrap; }
 .markdown pre code { background: none; padding: 0; }
 .markdown table { border-collapse: collapse; font-size: 13px; }
 .markdown th, .markdown td { border-bottom: 1px solid var(--line-soft); padding: 4px 10px 4px 0; text-align: left; vertical-align: top; }
@@ -476,7 +476,7 @@ ol.references .csl-bib-body, ol.references .csl-entry { display: inline; }
 .cite-action { display: inline-flex; align-items: center; height: 26px; padding: 0 10px; border: 1px solid var(--line); border-radius: 9999px; background: var(--paper); color: var(--ink); font: inherit; font-size: 12px; text-decoration: none; cursor: pointer; pointer-events: all; }
 .cite-action:hover { background: var(--whisper); }
 .cite-missing { color: var(--danger); font-size: 12px; }
-.paper { padding: 10px 12px; font-size: 13px; }
+.paper { padding: 4px 6px; font-size: 13px; }
 .link-preview { display: flex; flex-direction: column; gap: 4px; padding: 0 0 12px; color: var(--ink); text-decoration: none; pointer-events: all; }
 .link-preview img { width: 100%; max-height: 240px; object-fit: cover; display: block; }
 .link-preview-site, .link-preview-title, .link-preview-text { padding: 0 12px; }
@@ -486,10 +486,10 @@ ol.references .csl-bib-body, ol.references .csl-entry { display: inline; }
 
 /* Buttons, sections. */
 .button-card { display: flex; }
-.button-face { flex: 1; display: flex; align-items: center; justify-content: center; padding: 0 16px; border-radius: 9999px; background: var(--ink); color: var(--paper); font-weight: 500; cursor: pointer; pointer-events: all; box-shadow: var(--pane-shadow); transition: transform var(--dur-fast) var(--ease); }
+.button-face { flex: 1; display: flex; align-items: center; justify-content: center; padding: 0 8px; border-radius: var(--radius-card); background: var(--ink); color: var(--paper); font-weight: 500; cursor: pointer; pointer-events: all; box-shadow: var(--pane-shadow); transition: transform var(--dur-fast) var(--ease); }
 .button-face:hover { transform: translateY(-1px); }
-.section-card { border-radius: 16px; background: rgb(22 22 26 / 0.035); border: 1px solid var(--line-strong); box-sizing: border-box; }
-.section-title { padding: 10px 14px; font-size: 15px; font-weight: 600; color: var(--ink-muted); letter-spacing: -0.01em; }
+.section-card { border-radius: var(--radius-card); background: rgb(22 22 26 / 0.035); border: 1px solid var(--line); box-sizing: border-box; }
+.section-title { padding: 4px 8px; font-size: 13px; font-weight: 600; color: var(--ink-muted); letter-spacing: -0.01em; }
 
 /* Search. */
 .search-backdrop { position: fixed; inset: 0; z-index: 700; background: rgb(22 22 26 / 0.12); display: flex; justify-content: center; align-items: flex-start; padding-top: 14vh; }
@@ -518,9 +518,10 @@ ol.references .csl-bib-body, ol.references .csl-entry { display: inline; }
 :root[data-look="paper"] { --canvas: #ffffff; }
 [data-look="paper"] .card { background: transparent; border: 0; border-radius: 0; }
 [data-look="paper"] .card.active { box-shadow: 0 0 0 1px var(--line-strong); }
-[data-look="paper"] .card-title { padding: 0 2px; font-weight: 400; font-size: 13px; color: var(--ink); }
+[data-look="paper"] .card-title { padding: 0; font-weight: 400; font-size: 13px; color: var(--ink); }
 [data-look="paper"] .card-figure { font-weight: 600; flex: none; }
 [data-look="paper"] .card-body { border-top: 0; }
+[data-look="paper"] .text-words { padding: 2px 0; }
 [data-look="paper"] .card.collapsed .card-title { border-radius: 0; }
 .card-figure { flex: none; font-weight: 600; }
 
@@ -543,8 +544,8 @@ ol.references .csl-bib-body, ol.references .csl-entry { display: inline; }
 
 /* A code card: the text highlighted in a monospace face under a caption naming its file. */
 .code-block { box-sizing: border-box; width: 100%; margin: 0; border: 1px solid var(--line-soft); border-radius: var(--radius-card); background: #f6f8fa; overflow: hidden; }
-.code-caption { padding: 6px 12px; border-bottom: 1px solid var(--line-soft); font-family: var(--mono); font-size: 11px; color: var(--ink-muted); }
-.code-block pre { margin: 0; padding: 10px 12px; overflow-x: auto; pointer-events: all; }
+.code-caption { padding: 3px 6px; border-bottom: 1px solid var(--line-soft); font-family: var(--mono); font-size: 11px; color: var(--ink-muted); }
+.code-block pre { margin: 0; padding: 4px 6px; overflow-x: auto; pointer-events: all; }
 .code-block code, .code-block code * { -webkit-user-select: text; user-select: text; cursor: text; }
 .code-block pre ::selection { background: rgb(10 132 255 / 0.25); }
 .code-block code.hljs { display: block; overflow: visible; padding: 0; letter-spacing: 0; background: transparent; font-family: var(--mono); font-size: 12px; line-height: 1.5; white-space: pre; }
