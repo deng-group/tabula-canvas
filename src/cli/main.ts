@@ -22,8 +22,8 @@ const HELP = `tabula: a canvas of live cards driven by page variables
   tabula init [dir] [--title NAME]             make a workspace: a folder of boards, sorted into projects
   tabula new --title <title> [--into PROJECT]  a new board in the workspace (its server running), on the page grid
   tabula new <dir> --title <title>             a new board in a folder of your choosing
-  tabula serve [dir] [--port N] [--open]       start the server of the workspace (or the lone board) holding dir
-  tabula open [dir] [--read-only]              open a board, or the workspace's home page, on your device through VS Code;
+  tabula serve [dir] [--port N] [--open]       start the server (port 4321 when free) of the workspace (or the lone board) holding dir
+  tabula open [dir] [--read-only]              open a board, or the workspace's home page, on your device through VS Code or your ssh session;
                                                --read-only opens the board's read-only address instead
   tabula link [dir]                            the board's read-only address: it shows the board and changes nothing,
                                                served on the address your ssh came in on; it lasts until the server stops
@@ -414,10 +414,14 @@ function print(value: unknown): void {
   process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
 }
 
+/** The port a server takes when none is given, so an ssh config can forward it (`LocalForward 4321 127.0.0.1:4321`); a random one when taken. */
+const DEFAULT_PORT = 4321;
+
 async function serve(root: string, values: Values, path = ""): Promise<string> {
   if (values.foreground) {
     const server = new WorkspaceServer(root);
-    const port = await server.listen(numberOf(values.port, "port") ?? 0);
+    const asked = numberOf(values.port, "port");
+    const port = asked !== undefined ? await server.listen(asked) : await server.listen(DEFAULT_PORT).catch(() => server.listen(0));
     mkdirSync(join(root, ".tabula"), { recursive: true });
     writeAtomic(serverFile(root), `${JSON.stringify({ port, pid: process.pid, started: new Date().toISOString() })}\n`);
     process.stdout.write(`tabula serving ${root} on http://127.0.0.1:${port}/\n`);

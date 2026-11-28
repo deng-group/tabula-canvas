@@ -8,6 +8,7 @@ import { readdirSync, statSync } from "node:fs";
 import { connect } from "node:net";
 import { dirname, join } from "node:path";
 import { hostname } from "node:os";
+import { openThroughSession } from "./sessionopen.js";
 
 const SOCKET_ENV = "VSCODE_IPC_HOOK_CLI";
 const SOCKET_NAME = /^vscode-ipc-.*\.sock$/;
@@ -78,13 +79,26 @@ async function post<T>(base: string, path: string, body: unknown): Promise<T | n
   return res?.ok ? ((await res.json()) as T) : null;
 }
 
-/** Open the board on the user's machine; true once a browser loaded it. */
+/**
+ * Ask `folio opener` on the user's machine to open the page on the server's own port, through the SSH session
+ * (`sessionopen.ts`); for a plain ssh terminal, where no VS Code answers.
+ *
+ * @returns whether the opener accepted the request.
+ */
+async function openHome(base: string, path: string): Promise<boolean> {
+  const home = await openThroughSession(`${base}/${path}`);
+  if (home) process.stdout.write(`opened ${home} in your own browser through your ssh session\n`);
+  return home !== null;
+}
+
+/** Open the board on the user's machine: VS Code first, then the ssh session's opener; true once either opened it. */
 export async function openOnDevice(base: string, path = ""): Promise<boolean> {
   for (const [attempt, wait] of [[1, 6000], [2, 4000]] as const) {
     const relay = await post<{ port: number }>(base, "/api/open-port", {});
     if (!relay?.port) break;
     const url = `http://127.0.0.1:${relay.port}/${path}`;
     if (!(await openInEditor(url))) {
+      if (await openHome(base, path)) return true;
       process.stdout.write(`no VS Code window answered; open ${base}/ in a browser, or forward it: ssh -L ${new URL(base).port}:127.0.0.1:${new URL(base).port} ${hostname()}\n`);
       return false;
     }
@@ -95,6 +109,7 @@ export async function openOnDevice(base: string, path = ""): Promise<boolean> {
       return true;
     }
   }
+  if (await openHome(base, path)) return true;
   const port = new URL(base).port;
   process.stdout.write(`VS Code said it opened the board and no browser loaded it. Forward it yourself:\n  ssh -L ${port}:127.0.0.1:${port} ${hostname()}\n  then open http://localhost:${port}/\n`);
   return false;
